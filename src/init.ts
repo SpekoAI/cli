@@ -100,14 +100,10 @@ broken agent from a broken network.
 ## Before choosing a provider
 
 \`\`\`bash
-speko-cli bench stt --language nb     # ranked by word error rate
-speko-cli bench llm                   # ranked by measured latency
-speko-cli bench session <session_id>  # what one call actually ran on
+speko-cli benchmarks lookup-benchmarks --data '{"language":"nb","modalities":["stt"]}'
 \`\`\`
 
-The stage boards need no credential; \`bench session\` does, because a session
-belongs to a workspace. \`—\` means unmeasured, never zero — do not read a
-missing cost as free.
+The measured rankings per stage and language, from \`POST /v1/benchmarks\`.
 
 ## When something fails
 

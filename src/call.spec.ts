@@ -7,6 +7,7 @@ import {
   formatEvent,
   formatTranscript,
   isFinished,
+  primaryLeg,
   transcriptTurns,
   waitForCall,
 } from './call.js';
@@ -117,25 +118,27 @@ describe('buildCallBody', () => {
 });
 
 describe('isFinished', () => {
-  it('trusts ended_at over the status string', () => {
-    // A status this CLI has never heard of must not make it poll a finished
-    // call until it times out.
-    expect(isFinished({ id: 's', status: 'something-new', ended_at: '2026-09-03T00:00:00Z' })).toBe(
-      true,
-    );
+  it('is over once endedAt is set or the status is ended', () => {
+    expect(isFinished({ id: 'c', status: 'active', endedAt: '2026-12-03T00:00:00Z' })).toBe(true);
+    expect(isFinished({ id: 'c', status: 'ended' })).toBe(true);
   });
 
-  it('recognises the terminal statuses when ended_at is absent', () => {
-    for (const status of ['completed', 'failed', 'busy', 'canceled', 'cancelled', 'no_answer']) {
-      expect(isFinished({ id: 's', status })).toBe(true);
-    }
+  it('keeps waiting while the call is active', () => {
+    expect(isFinished({ id: 'c', status: 'active', endedAt: null })).toBe(false);
+    expect(isFinished({ id: 'c' })).toBe(false);
   });
+});
 
-  it('keeps waiting while the call is live', () => {
-    for (const status of ['queued', 'ringing', 'active']) {
-      expect(isFinished({ id: 's', status })).toBe(false);
-    }
-    expect(isFinished({ id: 's' })).toBe(false);
+describe('primaryLeg', () => {
+  it("picks the caller's leg, not a transfer leg", () => {
+    const call: CallDetail = {
+      id: 'c',
+      legs: [
+        { id: 'l2', role: 'transfer', status: 'completed' },
+        { id: 'l1', role: 'primary', status: 'completed', answeredAt: '2026-12-03T00:00:01Z' },
+      ],
+    };
+    expect(primaryLeg(call)?.id).toBe('l1');
   });
 });
 
@@ -143,10 +146,9 @@ describe('waitForCall', () => {
   it('polls until the call ends and reports each status change once', async () => {
     const clock = fakeClock();
     const states: CallDetail[] = [
-      { id: 's', status: 'queued' },
-      { id: 's', status: 'ringing' },
-      { id: 's', status: 'ringing' },
-      { id: 's', status: 'completed', ended_at: '2026-09-03T00:00:00Z', duration_seconds: 12 },
+      { id: 'c', status: 'active' },
+      { id: 'c', status: 'active' },
+      { id: 'c', status: 'ended', endedAt: '2026-09-03T00:00:00Z' },
     ];
     let index = 0;
     const seen: string[] = [];
@@ -159,9 +161,9 @@ describe('waitForCall', () => {
     });
 
     expect(result.timedOut).toBe(false);
-    expect(result.call.duration_seconds).toBe(12);
-    // 'ringing' twice in a row narrates once.
-    expect(seen).toEqual(['queued', 'ringing', 'completed']);
+    expect(result.call.endedAt).toBe('2026-09-03T00:00:00Z');
+    // 'active' twice in a row narrates once.
+    expect(seen).toEqual(['active', 'ended']);
   });
 
   it('returns the last known state on timeout instead of throwing', async () => {
@@ -197,52 +199,30 @@ describe('formatTranscript', () => {
 });
 
 describe('formatEvent', () => {
-  it('leads with the failure cause when there is one', () => {
-    // These are the fields that explain a failed call; burying them in a
-    // payload dump is how someone ends up reading JSON to learn a line was busy.
-    const line = formatEvent({
-      id: 'e1',
-      event_type: 'call.hangup',
-      occurred_at: '2026-09-03T10:11:12.000Z',
-      status: 'failed',
-      failure_cause: 'USER_BUSY',
-      sip_status_code: 486,
-      sip_status: 'Busy Here',
-      provider: 'telnyx',
-    });
-
-    expect(line).toContain('10:11:12');
-    expect(line).toContain('call.hangup');
-    expect(line).toContain('cause=USER_BUSY');
-    expect(line).toContain('sip=486 Busy Here');
-    expect(line).toContain('(telnyx)');
-  });
-
-  it('stays terse for an ordinary event', () => {
+  it('prints time, type, source and leg', () => {
     expect(
       formatEvent({
-        id: 'e',
-        event_type: 'call.answered',
-        occurred_at: '2026-09-03T10:00:00.000Z',
+        legId: 'leg_1',
+        source: 'carrier',
+        type: 'call.hangup',
+        occurredAt: '2026-09-03T10:11:12.000Z',
+        applied: true,
       }),
-    ).toBe('10:00:00  call.answered');
+    ).toBe('10:11:12  call.hangup  (carrier)  leg=leg_1');
   });
 });
 
 describe('followEvents', () => {
   it('prints each event once across polls and stops when the call ends', async () => {
     const clock = fakeClock();
-    const polls: CallEvent[][] = [
-      [{ id: 'e1', event_type: 'call.initiated', occurred_at: '2026-09-03T10:00:00Z' }],
-      [
-        { id: 'e1', event_type: 'call.initiated', occurred_at: '2026-09-03T10:00:00Z' },
-        { id: 'e2', event_type: 'call.answered', occurred_at: '2026-09-03T10:00:05Z' },
-      ],
-    ];
+    // Events carry no id: a repeat is the same leg, type and time.
+    const initiated = { legId: 'l1', source: 'carrier', type: 'call.initiated', occurredAt: '2026-09-03T10:00:00Z' };
+    const answered = { legId: 'l1', source: 'carrier', type: 'call.answered', occurredAt: '2026-09-03T10:00:05Z' };
+    const polls: CallEvent[][] = [[initiated], [initiated, answered]];
     let poll = 0;
     const calls: CallDetail[] = [
       { id: 's', status: 'active' },
-      { id: 's', status: 'completed' },
+      { id: 's', status: 'ended' },
     ];
     let callPoll = 0;
     const printed: string[] = [];
@@ -254,10 +234,10 @@ describe('followEvents', () => {
         events: polls[Math.min(poll++, polls.length - 1)] as CallEvent[],
       }),
       fetchCall: async () => calls[Math.min(callPoll++, calls.length - 1)] as CallDetail,
-      onEvent: (event) => printed.push(event.id),
+      onEvent: (event) => printed.push(event.type),
     });
 
-    expect(printed).toEqual(['e1', 'e2']);
+    expect(printed).toEqual(['call.initiated', 'call.answered']);
   });
 
   it('does not loop forever on a call that is already finished', async () => {
@@ -268,7 +248,7 @@ describe('followEvents', () => {
       now: clock.now,
       wait: clock.wait,
       fetchEvents,
-      fetchCall: async () => ({ id: 's', ended_at: '2026-09-03T00:00:00Z' }),
+      fetchCall: async () => ({ id: 's', endedAt: '2026-09-03T00:00:00Z' }),
       onEvent: () => undefined,
     });
 
@@ -279,10 +259,7 @@ describe('followEvents', () => {
 
 describe('transcriptTurns', () => {
   it('reads the shape the API actually returns', () => {
-    // `GET /v1/calls/{id}` sends `{ entries: [...] }`. Typing this as a bare
-    // array made `speko-cli call` print "(no transcript captured)" after a
-    // successful call — the one output the command exists to produce — and it
-    // only showed up once there were real sessions to read.
+    // `GET /v1/sessions/{id}/transcript` sends `{ entries: [...] }`.
     expect(
       transcriptTurns({ entries: [{ source: 'agent', text: 'Hello.' }] }).map((t) => t.text),
     ).toEqual(['Hello.']);

@@ -1,4 +1,4 @@
-import { API_URL, DASHBOARD_URL } from './constants.js';
+import { apiUrl, DASHBOARD_URL } from './constants.js';
 import { readCredentials, userAgent } from './credentials.js';
 import { CLI_VERSION } from './version.js';
 
@@ -105,7 +105,7 @@ export async function apiRequest(
   const credentials = readCredentials();
   if (!credentials) throw new NotSignedInError();
 
-  const base = credentials.apiUrl || API_URL;
+  const base = credentials.apiUrl || apiUrl();
   const response = await fetchImpl(`${base}/v1${path}`, {
     ...options,
     headers: {

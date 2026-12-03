@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [next]
+  push:
+    branches: [next]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: npm install --no-save
+
+      - name: Generated commands match the pinned spec
+        run: node scripts/generate-commands.mjs --check
+
+      - name: Build for publish
+        run: npx tsc -p tsconfig.publish.json
+
+      # The lib config includes the specs; emit to a scratch dir so dist/ stays the publish build.
+      - name: Typecheck source and tests
+        run: npx tsc -p tsconfig.lib.json --outDir "$RUNNER_TEMP/typecheck" --tsBuildInfoFile "$RUNNER_TEMP/typecheck/lib.tsbuildinfo"
+
+      - name: Test
+        run: npx vitest run

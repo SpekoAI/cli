@@ -1,4 +1,4 @@
-import { API_URL, AUTH_BASE_PATH } from './constants.js';
+import { apiUrl, AUTH_BASE_PATH } from './constants.js';
 import {
   clearPending,
   deviceLabel,
@@ -71,7 +71,7 @@ export class LoginError extends Error {
 }
 
 function authUrl(path: string): string {
-  return `${API_URL}${AUTH_BASE_PATH}${path}`;
+  return `${apiUrl()}${AUTH_BASE_PATH}${path}`;
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -84,7 +84,7 @@ async function readJson(response: Response): Promise<unknown> {
     // server answered — a proxy, an SSO wall, an error page. Say so rather than
     // reporting a parse failure the user cannot act on.
     throw new LoginError(
-      `Unexpected response from ${API_URL} (HTTP ${response.status}).`,
+      `Unexpected response from ${apiUrl()} (HTTP ${response.status}).`,
       'Check SPEKO_API_URL, or whether a proxy is intercepting the request.',
     );
   }
@@ -104,7 +104,7 @@ export async function requestDeviceCode(
     },
     body: JSON.stringify({ client_id: CLI_CLIENT_ID, scope: CLI_SCOPE }),
   }).catch(() => {
-    throw new LoginError(`Could not reach ${API_URL}.`, 'Check your connection, then try again.');
+    throw new LoginError(`Could not reach ${apiUrl()}.`, 'Check your connection, then try again.');
   });
 
   const body = await readJson(response);
@@ -206,7 +206,7 @@ export async function pollForToken(
       const credentials: StoredCredentials = {
         accessToken: token.access_token,
         expiresAt,
-        apiUrl: API_URL,
+        apiUrl: apiUrl(),
         clientId: CLI_CLIENT_ID,
         scope: token.scope ?? CLI_SCOPE,
       };
@@ -250,7 +250,7 @@ export async function startLogin(): Promise<DeviceCodeResponse> {
     verificationUri: code.verification_uri_complete ?? code.verification_uri,
     intervalSeconds: code.interval,
     expiresAt: new Date(Date.now() + code.expires_in * 1000).toISOString(),
-    apiUrl: API_URL,
+    apiUrl: apiUrl(),
   });
   return code;
 }
@@ -301,7 +301,7 @@ export async function resumeLogin(
       expiresAt: new Date(
         Date.now() + (typeof token.expires_in === 'number' ? token.expires_in : 0) * 1000,
       ).toISOString(),
-      apiUrl: pending.apiUrl || API_URL,
+      apiUrl: pending.apiUrl || apiUrl(),
       clientId: CLI_CLIENT_ID,
       scope: token.scope ?? CLI_SCOPE,
     };

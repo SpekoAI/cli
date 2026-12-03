@@ -7,5 +7,7 @@ export default defineConfig({
     // without this the suite silently runs twice, once against source and once
     // against whatever the last build happened to leave behind.
     include: ['src/**/*.spec.ts'],
+    // 1.0 has no default host; the specs stub every request, so any host will do.
+    env: { SPEKO_API_URL: 'https://api.test' },
   },
 });

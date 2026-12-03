@@ -2,8 +2,27 @@
  * Where the CLI points, and the exit codes it promises.
  */
 
-/** The API gateway. Overridable so a contributor can drive a local server. */
-export const API_URL = process.env['SPEKO_API_URL'] ?? 'https://api.speko.dev';
+/**
+ * The cell API host, from `SPEKO_API_URL`. There is no default: 1.0 ships
+ * before the public hosts move, so a baked-in host would point at the old
+ * platform. Read on each call so a test or a wrapper can set it late.
+ */
+export function apiUrl(): string {
+  return requiredHost('SPEKO_API_URL', 'the Speko API host');
+}
+
+/** The router host, from `SPEKO_ROUTER_URL`. Only the `voice` commands use it. */
+export function routerUrl(): string {
+  return requiredHost('SPEKO_ROUTER_URL', 'the Speko router host');
+}
+
+function requiredHost(name: string, what: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new UsageError(`${name} is not set. Set it to ${what}, e.g. ${name}=https://<host>.`);
+  }
+  return value.replace(/\/+$/, '');
+}
 
 /**
  * The console. Only used to render the URL a human opens during `speko-cli login`;

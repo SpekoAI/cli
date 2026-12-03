@@ -43,8 +43,10 @@ jobs:
       - name: Build for publish
         run: npx tsc -p tsconfig.publish.json
 
+      # 1.x ships before the platform swap: it must not become `latest`
+      # while 0.x users run `npm i @spekoai/cli`.
       - name: Publish with trusted publishing
-        run: npm publish --access public
+        run: npm publish --access public --tag next
 
       - name: Create GitHub release
         env:
@@ -54,4 +56,5 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             --title "v${VERSION}" \
             --generate-notes \
-            --verify-tag
+            --verify-tag \
+            --prerelease

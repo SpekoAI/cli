@@ -20,7 +20,6 @@ const HAND_WRITTEN = [
   'logs',
   'explain',
   'doctor',
-  'bench',
   'eval',
   'mcp',
   'top-up',

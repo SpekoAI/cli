@@ -1,168 +1,83 @@
-import { apiFetch } from './api-client.js';
-import { unwrapList } from './run-command.js';
-
-/**
- * An agent's provider allowlist, and the voice it asks for.
- *
- * Read so `doctor` can answer the question neither half could answer alone:
- * `/v1/diagnostics` knows which providers this workspace can reach, and
- * `GET /v1/agents` knows which ones each agent asks for, and nothing joined
- * them. An account could therefore be reported all-green while its only agent
- * referenced a stage with no reachable provider at all — a cascade agent needs
- * STT, LLM and TTS, so one empty stage means every call fails regardless of
- * what the request said.
- */
-export interface AgentProviderRefs {
-  readonly id: string;
-  readonly name?: string | null;
-  readonly voice?: string | null;
-  readonly stackPreferences?: {
-    readonly allowedProviders?: {
-      readonly stt?: readonly string[];
-      readonly llm?: readonly string[];
-      readonly tts?: readonly string[];
-    } | null;
-  } | null;
-}
-
-export interface VoiceRef {
-  readonly id: string;
-  readonly vendor: string;
-}
-
-/** `cartesia:sonic-3.5` → `cartesia`. A bare id has no vendor to check. */
-export function vendorOf(providerId: string): string | null {
-  const [vendor] = providerId.split(':');
-  return vendor && vendor !== providerId ? vendor : providerId || null;
-}
-
-const STAGES = ['stt', 'llm', 'tts'] as const;
-export type Stage = (typeof STAGES)[number];
-
-export interface AgentReachability {
-  readonly id: string;
-  readonly name: string;
-  /** Stages whose allowlist names nothing this workspace can reach. */
-  readonly deadStages: readonly Stage[];
-  /** Per stage: how many of the allowlisted vendors are usable. */
-  readonly usableByStage: Readonly<Record<Stage, { usable: number; requested: number }>>;
-  /** Set when the agent's voice resolves to a vendor that is not usable. */
-  readonly unreachableVoice: { voice: string; vendor: string } | null;
-}
-
-/**
- * Which agents cannot actually run.
- *
- * A stage counts as dead only when it names providers AND none are reachable.
- * An EMPTY allowlist is not a problem — it means "router picks", which is the
- * default and the common case; treating it as a failure would warn on almost
- * every agent and teach the reader to ignore this section.
- */
-export function assessAgents(
-  agents: readonly AgentProviderRefs[],
-  usableProviders: readonly string[],
-  voices: readonly VoiceRef[],
-): AgentReachability[] {
-  const usable = new Set(usableProviders);
-  const voiceVendor = new Map(voices.map((v) => [v.id.toLowerCase(), v.vendor]));
-
-  return agents.map((agent) => {
-    const allowed = agent.stackPreferences?.allowedProviders ?? {};
-    const usableByStage = {} as Record<Stage, { usable: number; requested: number }>;
-    const deadStages: Stage[] = [];
-
-    for (const stage of STAGES) {
-      const requested = allowed[stage] ?? [];
-      const reachable = requested.filter((id) => {
-        const vendor = vendorOf(id);
-        return vendor !== null && usable.has(vendor);
-      });
-      usableByStage[stage] = { usable: reachable.length, requested: requested.length };
-      if (requested.length > 0 && reachable.length === 0) deadStages.push(stage);
-    }
-
-    const vendor = agent.voice ? voiceVendor.get(agent.voice.toLowerCase()) : undefined;
-    const unreachableVoice =
-      agent.voice && vendor && !usable.has(vendor) ? { voice: agent.voice, vendor } : null;
-
-    return {
-      id: agent.id,
-      name: agent.name ?? agent.id,
-      deadStages,
-      usableByStage,
-      unreachableVoice,
-    };
-  });
-}
+import { ApiError, apiFetch } from './api-client.js';
+import { routerUrl } from './constants.js';
+import { userAgent } from './credentials.js';
+import { CLI_VERSION } from './version.js';
 
 /**
  * `speko-cli doctor` — the answer to "why did that fail", assembled before anyone
  * has to ask.
  *
- * The failures this exists for all look identical from outside: a managed
- * provider with no platform key, a workspace out of credit, a credential
- * narrower than the caller assumed, and a genuinely malformed request all
- * surface as an opaque error. So the checks are ordered by what a caller can
- * act on, and each one states the specific fact rather than a verdict — naming
- * the provider that needs a key beats reporting that routing failed.
+ * Three facts a caller can act on, each read from a route that exists on the
+ * platform: whether this device is signed in (`GET /v1/organization`), whether
+ * the workspace has credit (`GET /v1/credits/balance`), and whether the API key
+ * the voice commands use is admitted by the router (`GET /v1/models`). Each
+ * check states the fact rather than a verdict.
  */
 
-export interface Diagnostics {
-  readonly identity: {
-    readonly organization_id: string;
-    readonly user_id: string | null;
-    readonly principal: string;
-    readonly session_origin: string | null;
-    readonly role: string | null;
-    readonly scopes: readonly string[];
-    readonly email?: string;
-  };
-  readonly credit:
-    | { readonly available: null; readonly note: string }
-    | { readonly available_usd: number; readonly sufficient: boolean };
-  readonly providers: {
-    readonly usable: readonly { provider: string; byok: boolean; managed: boolean }[];
-    readonly unusable: readonly { provider: string; reason: string }[];
-  };
-  readonly constraints: readonly {
-    provider: string;
-    applies_to: string;
-    constraint: string;
-  }[];
-  readonly last_failure: {
-    readonly session_id: string;
-    readonly status: string;
-    readonly ended_at: string | null;
-  } | null;
+export interface Organization {
+  readonly id: string;
+  readonly name: string;
 }
 
-export function fetchDiagnostics(): Promise<Diagnostics> {
-  return apiFetch<Diagnostics>('/diagnostics');
+/** `GET /v1/credits/balance`. */
+export interface Balance {
+  readonly balanceUsd: number;
+  readonly currency: string;
 }
 
-/**
- * The two extra reads the agent check needs.
- *
- * Failure is not fatal: `doctor` exists to be useful when things are broken, so
- * a missing agent list degrades to omitting that section rather than taking the
- * whole report down with it.
- */
-export async function fetchAgentReachability(
-  usableProviders: readonly string[],
-): Promise<AgentReachability[] | null> {
+export type Reading<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly status: number | null; readonly message: string };
+
+export interface Findings {
+  readonly organization: Reading<Organization>;
+  readonly balance: Reading<Balance>;
+  /** `null` when SPEKO_ROUTER_URL or SPEKO_API_KEY is not set, so nothing was asked. */
+  readonly router: Reading<{ models: number }> | null;
+}
+
+export function fetchOrganization(): Promise<Organization> {
+  return apiFetch<Organization>('/organization');
+}
+
+async function read<T>(load: () => Promise<T>): Promise<Reading<T>> {
   try {
-    const [agents, voices] = await Promise.all([
-      apiFetch<unknown>('/agents'),
-      apiFetch<unknown>('/voices').catch(() => null),
-    ]);
-    return assessAgents(
-      unwrapList<AgentProviderRefs>('/agents', 'GET', agents),
-      usableProviders,
-      unwrapList<VoiceRef>('/voices', 'GET', voices),
-    );
-  } catch {
-    return null;
+    return { ok: true, value: await load() };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, status: error.status, message: error.message };
+    return { ok: false, status: null, message: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** The router check uses the API key, because the router takes only `sk_speko_` keys. */
+async function readRouter(fetchImpl: typeof fetch): Promise<Reading<{ models: number }> | null> {
+  const key = process.env['SPEKO_API_KEY']?.trim();
+  if (!key || !process.env['SPEKO_ROUTER_URL']?.trim()) return null;
+  return read(async () => {
+    const response = await fetchImpl(`${routerUrl()}/v1/models`, {
+      headers: { Authorization: `Bearer ${key}`, 'User-Agent': userAgent(CLI_VERSION) },
+    });
+    const body = (await response.json().catch(() => null)) as {
+      models?: unknown[];
+      error?: { message?: string };
+    } | null;
+    if (!response.ok) {
+      throw new ApiError(
+        response.status,
+        body?.error?.message ?? `The router refused the request (HTTP ${response.status}).`,
+      );
+    }
+    return { models: Array.isArray(body?.models) ? body.models.length : 0 };
+  });
+}
+
+export async function runChecks(fetchImpl: typeof fetch = fetch): Promise<Findings> {
+  const [organization, balance, router] = await Promise.all([
+    read(fetchOrganization),
+    read(() => apiFetch<Balance>('/credits/balance')),
+    readRouter(fetchImpl),
+  ]);
+  return { organization, balance, router };
 }
 
 export type CheckState = 'ok' | 'warn' | 'info';
@@ -176,127 +91,55 @@ export interface Check {
 const MARK: Record<CheckState, string> = { ok: '✓', warn: '!', info: '·' };
 
 /**
- * Turns the report into checks.
+ * Turns the findings into checks.
  *
  * `warn` is reserved for something that will actually stop a call working. A
  * doctor that warns about everything it notices trains the reader to skim it,
  * and then the one line that mattered gets skimmed too.
  */
-export function buildChecks(
-  d: Diagnostics,
-  agents: readonly AgentReachability[] | null = null,
-): Check[] {
+export function buildChecks(findings: Findings): Check[] {
   const checks: Check[] = [];
+  const { organization, balance, router } = findings;
 
-  checks.push({
-    state: 'ok',
-    label: 'Signed in',
-    detail: `${d.identity.email ?? d.identity.principal} · org ${d.identity.organization_id}`,
-  });
+  checks.push(
+    organization.ok
+      ? { state: 'ok', label: 'Signed in', detail: `org ${organization.value.name} (${organization.value.id})` }
+      : { state: 'warn', label: 'Signed in', detail: organization.message },
+  );
 
-  checks.push({
-    state: 'info',
-    label: 'Scopes',
-    detail:
-      d.identity.session_origin === 'cli'
-        ? `${d.identity.scopes.join(' ')} (CLI sessions cannot read org credentials or billing)`
-        : d.identity.scopes.join(' '),
-  });
+  if (balance.ok) {
+    const usd = balance.value.balanceUsd;
+    checks.push(
+      usd > 0
+        ? { state: 'ok', label: 'Credit', detail: `$${usd.toFixed(2)} available` }
+        : {
+            state: 'warn',
+            label: 'Credit',
+            detail:
+              'No credit remaining — calls will fail until the workspace is topped up. Run `speko-cli top-up` for a payment link.',
+          },
+    );
+  } else if (balance.status === 403) {
+    // A CLI session may not be allowed to read billing; that is not a fault.
+    checks.push({ state: 'info', label: 'Credit', detail: 'Not readable with this credential.' });
+  } else {
+    checks.push({ state: 'warn', label: 'Credit', detail: balance.message });
+  }
 
-  if ('available_usd' in d.credit) {
+  if (router === null) {
     checks.push({
-      state: d.credit.sufficient ? 'ok' : 'warn',
-      label: 'Credit',
-      detail: d.credit.sufficient
-        ? `$${d.credit.available_usd.toFixed(2)} available`
-        : 'No credit remaining — calls will fail until the workspace is topped up. Run `speko-cli top-up` for a payment link.',
+      state: 'info',
+      label: 'Router',
+      detail: 'Not checked. Set SPEKO_ROUTER_URL and SPEKO_API_KEY (the voice commands need both).',
+    });
+  } else if (router.ok) {
+    checks.push({
+      state: router.value.models > 0 ? 'ok' : 'warn',
+      label: 'Router',
+      detail: `API key accepted; ${router.value.models} routable models`,
     });
   } else {
-    checks.push({ state: 'info', label: 'Credit', detail: d.credit.note });
-  }
-
-  const usable = d.providers.usable;
-  if (usable.length === 0) {
-    // The condition behind the "N broken adapters" misreading: nothing is
-    // dispatchable, so every provider looks dead from the outside.
-    checks.push({
-      state: 'warn',
-      label: 'Providers',
-      detail:
-        'No provider is usable by this workspace. Every session will fail regardless of the request. Add a BYOK key, or have a platform key configured.',
-    });
-  } else {
-    const byokOnly = usable.filter((p) => p.byok && !p.managed).length;
-    const managedCount = usable.filter((p) => p.managed).length;
-    checks.push({
-      state: 'ok',
-      label: 'Providers',
-      detail: `${usable.length} usable (${managedCount} managed, ${byokOnly} your own key only)`,
-    });
-  }
-
-  if (d.providers.unusable.length > 0) {
-    checks.push({
-      state: 'info',
-      label: 'Not usable',
-      detail: `${d.providers.unusable.length}: ${d.providers.unusable
-        .map((p) => p.provider)
-        .slice(0, 8)
-        .join(', ')}${d.providers.unusable.length > 8 ? ', …' : ''}`,
-    });
-  }
-
-  for (const constraint of d.constraints) {
-    checks.push({
-      state: 'info',
-      label: constraint.applies_to,
-      detail: constraint.constraint,
-    });
-  }
-
-  /**
-   * The join. Reported per agent and only when there is something wrong,
-   * because a line saying "this agent is fine" for every agent is noise that
-   * pushes the one broken agent off the screen.
-   */
-  if (agents) {
-    const broken = agents.filter((a) => a.deadStages.length > 0 || a.unreachableVoice);
-    if (broken.length === 0 && agents.length > 0) {
-      checks.push({
-        state: 'ok',
-        label: 'Agents',
-        detail: `${agents.length} configured, all referencing reachable providers`,
-      });
-    }
-    for (const agent of broken) {
-      if (agent.deadStages.length > 0) {
-        const stages = agent.deadStages
-          .map((stage) => `${stage} (0 of ${agent.usableByStage[stage].requested})`)
-          .join(', ');
-        checks.push({
-          state: 'warn',
-          label: agent.name,
-          detail: `Allowlists no reachable provider for ${stages}. A cascade agent needs all three stages, so every call fails whatever the request says.`,
-        });
-      }
-      if (agent.unreachableVoice) {
-        checks.push({
-          state: 'warn',
-          label: agent.name,
-          detail: `Voice "${agent.unreachableVoice.voice}" is ${agent.unreachableVoice.vendor}, which this workspace cannot reach.`,
-        });
-      }
-    }
-  }
-
-  if (d.last_failure) {
-    checks.push({
-      state: 'info',
-      label: 'Last failure',
-      // The id, because the next useful action is reading its events — and
-      // doctor deliberately does not guess at the cause.
-      detail: `${d.last_failure.session_id} — inspect with \`speko-cli logs ${d.last_failure.session_id}\``,
-    });
+    checks.push({ state: 'warn', label: 'Router', detail: router.message });
   }
 
   return checks;
