@@ -257,3 +257,27 @@ describe('resumeLogin', () => {
     ).resolves.toEqual({ kind: 'denied' });
   });
 });
+
+describe('resumeLogin host', () => {
+  it('polls the host that issued the grant, not the current SPEKO_API_URL', async () => {
+    process.env['XDG_CONFIG_HOME'] = mkdtempSync(join(tmpdir(), 'speko-resume-host-'));
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ access_token: 'tok', expires_in: 60 }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const outcome = await resumeLogin(
+      {
+        deviceCode: 'dev',
+        userCode: 'CODE',
+        verificationUri: 'https://platform.speko.ai/device',
+        intervalSeconds: 5,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        apiUrl: 'http://localhost:3100',
+      },
+      fetchImpl,
+    );
+    expect(urls[0]).toBe('http://localhost:3100/api/auth/device/token');
+    expect(outcome.kind === 'approved' && outcome.credentials.apiUrl).toBe('http://localhost:3100');
+  });
+});

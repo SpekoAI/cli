@@ -1,20 +1,22 @@
 #!/usr/bin/env node
 
-import { ApiError, apiFetch, NotSignedInError } from './api-client.js';
+import { ApiError, NotSignedInError } from './api-client.js';
 import { formatDeviceRows, listDevices, revokeAllDevices, revokeDevice } from './auth-commands.js';
-import { fetchBench, formatBench, formatSessionBench, type SessionStack } from './bench.js';
 import { builtinHelpFor, isHelpFlag, wantsHelp } from './builtin-help.js';
 import {
   buildCallBody,
   followEvents,
   formatEvent,
   formatTranscript,
+  getReport,
+  getTranscript,
   listCallEvents,
   placeCall,
+  primaryLeg,
   transcriptTurns,
   waitForCall,
 } from './call.js';
-import { API_URL, EXIT, type ExitCode, UsageError } from './constants.js';
+import { apiUrl, checkedHost, EXIT, type ExitCode, UsageError } from './constants.js';
 import {
   clearCredentials,
   clearPending,
@@ -25,13 +27,7 @@ import {
   readPending,
 } from './credentials.js';
 import { LoginError, resumeLogin, runLogin, startLogin } from './device-login.js';
-import {
-  buildChecks,
-  fetchAgentReachability,
-  fetchDiagnostics,
-  formatChecks,
-  hasBlockingProblem,
-} from './doctor.js';
+import { buildChecks, doctorExitCode, fetchOrganization, formatChecks, runChecks } from './doctor.js';
 import {
   evalTrends,
   formatFailures,
@@ -50,6 +46,7 @@ import { runInit } from './init.js';
 import { formatMcp, probeMcp } from './mcp.js';
 import { findCommand, groupHelp, parseFlags, runGeneratedCommand } from './run-command.js';
 import { createTopUpLink, formatTopUpLink } from './top-up.js';
+import { isRouterVoiceCommand, VOICE_HELP, voice } from './voice.js';
 
 export { EXIT } from './constants.js';
 export { CLI_CLIENT_ID, CLI_SCOPE } from './device-login.js';
@@ -67,9 +64,12 @@ Usage
                               (--agent <id> or --intent <json>; --no-wait to return at once)
   speko-cli logs <id>         Call events (--follow to stream)
   speko-cli explain <CODE>    What an error code means, and whether to retry it
-  speko-cli doctor            Why calls are failing: credit, providers, scopes
+  speko-cli doctor            Why calls are failing: sign-in, credit, router access
   speko-cli top-up            A payment link that adds credit (you pick the amount)
-  speko-cli bench <stage>     Measured provider scores: stt, llm, tts, s2s
+  speko-cli voice transcribe <file.wav>   Speech to text on the router
+  speko-cli voice synthesize --text <t> --output <file>   Text to speech
+  speko-cli voice complete --prompt <t>   One LLM response
+                              (voice commands need SPEKO_API_KEY and SPEKO_ROUTER_URL)
   speko-cli eval run          Prove a prompt change did not break the agent
   speko-cli mcp               Point an MCP client at Speko (no API key needed)
                               (also: eval list, eval generate, eval trends)
@@ -86,6 +86,10 @@ Options
                           logs, explain, doctor and top-up from tables into JSON.
   -h, --help              Show this help
   -v, --version           Show the CLI version
+
+Hosts
+  SPEKO_API_URL           Required. The Speko API host; login stores it.
+  SPEKO_ROUTER_URL        The router host, for the voice commands.
 
 Exit codes
   0  success                    4  not found
@@ -209,18 +213,22 @@ async function call(out: Output, args: readonly string[]): Promise<ExitCode> {
   // and the id is how anyone follows or ends it, so it must survive a timeout,
   // a Ctrl-C, or a closed terminal.
   out.text(`  Session  ${session.sessionId}`);
+  out.text(`  Call     ${session.callId}`);
   if (session.to) out.text(`  To       ${session.to}`);
   if (session.status) out.text(`  Status   ${session.status}`);
 
   if (flags['no-wait'] !== undefined) {
     out.text('');
     out.text(`  speko-cli logs ${session.sessionId} --follow`);
+    // The cell's end route takes the session id; the call id answers 404 there.
+    out.text('  To stop it (the session id, not the call id):');
+    out.text(`  speko-cli telephony end-call ${session.sessionId}`);
     out.json(session);
     return EXIT.ok;
   }
 
   const timeoutSeconds = Number(flags['timeout'] ?? '300');
-  const { call: detail, timedOut } = await waitForCall(session.sessionId, {
+  const { call: detail, timedOut } = await waitForCall(session.callId, {
     timeoutMs: (Number.isFinite(timeoutSeconds) ? timeoutSeconds : 300) * 1000,
     onStatus: (status) => out.text(`  …        ${status}`),
   });
@@ -233,31 +241,37 @@ async function call(out: Output, args: readonly string[]): Promise<ExitCode> {
     return EXIT.ok;
   }
 
+  const leg = primaryLeg(detail);
+  const [transcript, report] = await Promise.all([
+    getTranscript(session.sessionId),
+    getReport(session.callId),
+  ]);
+
   out.text('');
   out.text(
-    `  Ended    ${detail.status ?? 'unknown'}${
-      detail.duration_seconds ? ` after ${detail.duration_seconds}s` : ''
+    `  Ended    ${leg?.endReason ?? leg?.status ?? 'unknown'}${
+      leg?.billableSeconds ? ` after ${leg.billableSeconds}s` : ''
     }`,
   );
   out.text('');
-  for (const line of formatTranscript(transcriptTurns(detail.transcript))) out.text(`  ${line}`);
+  for (const line of formatTranscript(transcriptTurns(transcript))) out.text(`  ${line}`);
 
-  if (detail.report) {
+  if (report) {
     out.text('');
     out.text('  Report');
     out.text(
-      JSON.stringify(detail.report, null, 2)
+      JSON.stringify(report, null, 2)
         .split('\n')
         .map((line) => `  ${line}`)
         .join('\n'),
     );
   }
 
-  out.json({ ...session, call: detail });
+  out.json({ ...session, call: detail, transcript, report });
 
-  // A call that failed must not exit 0 — a script that places calls in a loop
-  // has no other way to notice.
-  return detail.status === 'failed' ? EXIT.runtime : EXIT.ok;
+  // A call nobody answered must not exit 0: a script that places calls in a
+  // loop has no other way to notice.
+  return leg?.answeredAt ? EXIT.ok : EXIT.runtime;
 }
 
 async function logs(out: Output, args: readonly string[]): Promise<ExitCode> {
@@ -300,44 +314,6 @@ async function explain(out: Output, args: readonly string[]): Promise<ExitCode> 
 
   for (const line of formatExplanation(explanation)) out.text(line);
   out.json(explanation);
-  return EXIT.ok;
-}
-
-async function bench(out: Output, args: readonly string[]): Promise<ExitCode> {
-  const { flags, positionals } = parseFlags(args.slice(1));
-  const stage = positionals[0];
-
-  // `bench session <id>` needs a credential (the session is workspace-scoped)
-  // while the boards do not, so it is handled before the unauthenticated path
-  // rather than being gated behind a flag on it.
-  if (stage === 'session') {
-    const sessionId = positionals[1];
-    if (!sessionId) {
-      console.error('Which session? `speko-cli bench session <session_id>`.');
-      return EXIT.usage;
-    }
-    const session = await apiFetch<SessionStack>(`/sessions/${encodeURIComponent(sessionId)}`);
-    // Every measured row, unfiltered: the breakdown compares three stages at
-    // once, so filtering server-side per stage would mean three round trips.
-    const scores = await fetchBench({ limit: '1000' });
-    out.text('');
-    for (const line of formatSessionBench(session, scores.scores)) out.text(line);
-    out.text('');
-    out.json({ session, scores: scores.scores });
-    return EXIT.ok;
-  }
-
-  const response = await fetchBench({
-    ...(stage ? { stage } : {}),
-    ...(flags['language'] ? { language: flags['language'] } : {}),
-    ...(flags['provider'] ? { provider: flags['provider'] } : {}),
-    ...(flags['limit'] ? { limit: flags['limit'] } : {}),
-  });
-
-  out.text('');
-  for (const line of formatBench(response, stage)) out.text(line);
-  out.text('');
-  out.json(response);
   return EXIT.ok;
 }
 
@@ -488,20 +464,17 @@ async function topUp(out: Output): Promise<ExitCode> {
 }
 
 async function doctor(out: Output): Promise<ExitCode> {
-  const diagnostics = await fetchDiagnostics();
-  // Two extra reads, so the report can say whether the agents that exist can
-  // actually run — neither endpoint can answer that alone.
-  const agents = await fetchAgentReachability(diagnostics.providers.usable.map((p) => p.provider));
-  const checks = buildChecks(diagnostics, agents);
+  const findings = await runChecks();
+  const checks = buildChecks(findings);
 
   out.text('');
   for (const line of formatChecks(checks)) out.text(line);
   out.text('');
-  out.json({ checks, diagnostics, agents });
+  out.json({ checks, findings });
 
   // Exit non-zero when something will actually stop a call working, so this is
   // usable as a precondition in a script rather than only read by a human.
-  return hasBlockingProblem(checks) ? EXIT.runtime : EXIT.ok;
+  return doctorExitCode(findings, checks);
 }
 
 /**
@@ -537,6 +510,8 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
         // Only a 401 is evidence the credential is dead. Offline is not, and
         // discarding a good credential over a network blip would be worse.
         if (error instanceof ApiError && error.status === 401) return false;
+        // A stored host the CLI refuses is a configuration error, not a session.
+        if (error instanceof UsageError) throw error;
         return true;
       },
     );
@@ -594,8 +569,19 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
       const polled = await pollPending(pending);
       return reportLogin(out, polled);
     }
-    // Expired: fall through and start a fresh grant.
-    clearPending();
+    // Expired. Another terminal may have started a newer grant meanwhile:
+    // point at it rather than replacing it with a third.
+    const newer = readPending();
+    if (newer && newer.deviceCode !== pending.deviceCode) {
+      out.text('');
+      out.text(`  A newer sign-in is waiting for approval. Open  ${newer.verificationUri}`);
+      out.text(`  Enter code ${newer.userCode}`);
+      out.text('');
+      out.text('  Run `speko-cli login` again once it has been approved.');
+      out.json({ status: 'pending', verification_uri: newer.verificationUri, user_code: newer.userCode });
+      return EXIT.ok;
+    }
+    if (newer) clearPending();
   }
 
   if (!blocking) {
@@ -621,14 +607,22 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
 /** Waits on an already-started grant, reusing the shared poller. */
 async function pollPending(pending: ReturnType<typeof readPending>) {
   if (!pending) throw new LoginError('No sign-in is in progress.');
-  const { pollForToken } = await import('./device-login.js');
-  return pollForToken({
-    device_code: pending.deviceCode,
-    user_code: pending.userCode,
-    verification_uri: pending.verificationUri,
-    expires_in: Math.max(1, Math.round((Date.parse(pending.expiresAt) - Date.now()) / 1000)),
-    interval: pending.intervalSeconds,
-  });
+  const { pollForToken, pendingHost } = await import('./device-login.js');
+  const { clearPending, readPending: currentPending, writeCredentials } = await import('./credentials.js');
+  const outcome = await pollForToken(
+    {
+      device_code: pending.deviceCode,
+      user_code: pending.userCode,
+      verification_uri: pending.verificationUri,
+      expires_in: Math.max(1, Math.round((Date.parse(pending.expiresAt) - Date.now()) / 1000)),
+      interval: pending.intervalSeconds,
+    },
+    { apiBase: pendingHost(pending) },
+  );
+  if (outcome.kind === 'approved') writeCredentials(outcome.credentials);
+  // Another terminal may have started a newer grant meanwhile; keep it.
+  if (currentPending()?.deviceCode === pending.deviceCode) clearPending();
+  return outcome;
 }
 
 function reportLogin(out: Output, outcome: Awaited<ReturnType<typeof runLogin>>): ExitCode {
@@ -702,8 +696,8 @@ async function whoami(out: Output): Promise<ExitCode> {
     return EXIT.auth;
   }
 
-  const identity = await fetchDiagnostics().then(
-    (d) => d.identity,
+  const identity = await fetchOrganization().then(
+    (organization) => organization,
     (error: unknown) => {
       // A revoked or rejected credential is genuinely not signed in, and saying
       // otherwise from a stale file is the bug this replaced.
@@ -719,32 +713,23 @@ async function whoami(out: Output): Promise<ExitCode> {
     return EXIT.auth;
   }
 
-  const api = credentials.apiUrl || API_URL;
-  if (identity) {
-    out.text(`Account  ${identity.email ?? identity.principal}`);
-    out.text(`Org      ${identity.organization_id}${identity.role ? ` (${identity.role})` : ''}`);
-  }
+  // Only the origin is shown: a path is never needed to tell hosts apart.
+  const api = new URL(credentials.apiUrl ? checkedHost(credentials.apiUrl, 'The stored API host') : apiUrl()).origin;
+  if (identity) out.text(`Org      ${identity.name} (${identity.id})`);
   out.text(`Device   ${deviceLabel()}`);
   out.text(`API      ${api}`);
-  out.text(`Scope    ${identity ? identity.scopes.join(' ') : credentials.scope}`);
+  out.text(`Scope    ${credentials.scope}`);
   out.text(`Expires  ${credentials.expiresAt}`);
   if (!identity) {
     // Say which half is missing rather than quietly printing less.
     out.text('');
-    out.text('  Could not reach the server, so the account and org are not shown.');
+    out.text('  Could not reach the server, so the org is not shown.');
   }
 
   out.json({
     status: 'signed_in',
     ...(identity
-      ? {
-          email: identity.email ?? null,
-          organization_id: identity.organization_id,
-          user_id: identity.user_id,
-          role: identity.role,
-          session_origin: identity.session_origin,
-          scopes: identity.scopes,
-        }
+      ? { organization_id: identity.id, organization_name: identity.name }
       : { offline: true }),
     device: deviceLabel(),
     api_url: api,
@@ -793,6 +778,15 @@ export async function run(argv: readonly string[]): Promise<ExitCode> {
     return EXIT.ok;
   }
 
+  // Only the three router commands; the rest of `voice` is generated.
+  if (command === 'voice' && isRouterVoiceCommand(args[1])) {
+    if (wantsHelp(args)) {
+      for (const line of VOICE_HELP) console.log(line);
+      return EXIT.ok;
+    }
+    return await voice(out, args);
+  }
+
   switch (command) {
     case 'login':
       return await login(out, args);
@@ -812,8 +806,6 @@ export async function run(argv: readonly string[]): Promise<ExitCode> {
       return await explain(out, args);
     case 'doctor':
       return await doctor(out);
-    case 'bench':
-      return await bench(out, args);
     case 'eval':
       return await evalCommand(out, args);
     case 'mcp':

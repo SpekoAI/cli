@@ -49,8 +49,9 @@ speko-cli whoami          # exits 3 when this machine is not signed in
 speko-cli login           # prints a URL and code for a human to approve
 \`\`\`
 
-\`speko-cli login\` needs a person in a browser. If \`whoami\` exits 3, ask the user
-to run \`speko-cli login\` rather than trying to authenticate another way.
+\`speko-cli login\` needs a person in a browser, and \`SPEKO_API_URL\` set to the
+Speko API host first. If \`whoami\` exits 3, ask the user to run \`speko-cli login\`
+rather than trying to authenticate another way.
 
 ## Commands
 
@@ -100,14 +101,10 @@ broken agent from a broken network.
 ## Before choosing a provider
 
 \`\`\`bash
-speko-cli bench stt --language nb     # ranked by word error rate
-speko-cli bench llm                   # ranked by measured latency
-speko-cli bench session <session_id>  # what one call actually ran on
+speko-cli benchmarks lookup-benchmarks --data '{"language":"nb","modalities":["stt"]}'
 \`\`\`
 
-The stage boards need no credential; \`bench session\` does, because a session
-belongs to a workspace. \`—\` means unmeasured, never zero — do not read a
-missing cost as free.
+The measured rankings per stage and language, from \`POST /v1/benchmarks\`.
 
 ## When something fails
 

@@ -2,8 +2,61 @@
  * Where the CLI points, and the exit codes it promises.
  */
 
-/** The API gateway. Overridable so a contributor can drive a local server. */
-export const API_URL = process.env['SPEKO_API_URL'] ?? 'https://api.speko.dev';
+/**
+ * The cell API host, from `SPEKO_API_URL`. There is no default: 1.0 ships
+ * before the public hosts move, so a baked-in host would point at the old
+ * platform. Read on each call so a test or a wrapper can set it late.
+ */
+export function apiUrl(): string {
+  return requiredHost('SPEKO_API_URL', 'the Speko API host');
+}
+
+/** The router host, from `SPEKO_ROUTER_URL`. Only the `voice` commands use it. */
+export function routerUrl(): string {
+  return requiredHost('SPEKO_ROUTER_URL', 'the Speko router host');
+}
+
+function requiredHost(name: string, what: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new UsageError(`${name} is not set. Set it to ${what}, e.g. ${name}='https://api.example.com'.`);
+  }
+  return checkedHost(value, name);
+}
+
+const isLoopback = (host: string) => host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
+
+/**
+ * A host the CLI sends a credential to: an absolute https URL with no user
+ * info (plain http only for loopback development). Returns origin and path
+ * without a trailing slash. The error names the setting, never its value, so
+ * a mistyped secret in it is not echoed.
+ */
+export function checkedHost(value: string, name: string): string {
+  let url: URL | undefined;
+  try {
+    url = new URL(value);
+  } catch {
+    url = undefined;
+  }
+  if (
+    !url ||
+    !/^https?:\/\/[^/?#\\]/i.test(value) ||
+    (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    !url.hostname ||
+    url.username !== '' ||
+    url.password !== '' ||
+    /[?#]/.test(value)
+  ) {
+    throw new UsageError(
+      `${name} must be an absolute https URL such as https://api.example.com, without user info, query or fragment.`,
+    );
+  }
+  if (url.protocol === 'http:' && !isLoopback(url.hostname)) {
+    throw new UsageError(`${name} must use https: the CLI sends a credential to it (http only for localhost).`);
+  }
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
 
 /**
  * The console. Only used to render the URL a human opens during `speko-cli login`;

@@ -4,8 +4,13 @@ The Speko command-line interface. Sign in, then build and operate voice agents
 from the terminal — no dashboard round-trip.
 
 ```bash
-npx @spekoai/cli login
+# 1.0 is published under the next dist-tag until the platform swap
+export SPEKO_API_URL='https://api.example.com'   # your Speko API host
+npx @spekoai/cli@next login
 ```
+
+`login` needs a Speko API host that has the `speko-cli` sign-in client;
+commands that use an API key (`voice`, `SPEKO_API_KEY`) work without it.
 
 ## Commands
 
@@ -13,16 +18,16 @@ npx @spekoai/cli login
 | --- | --- |
 | `speko-cli login` | Signs this device in via the RFC 8628 device authorization grant |
 | `speko-cli logout` | Removes the credential from this device |
-| `speko-cli whoami` | Shows the account, scopes and expiry this device holds |
+| `speko-cli whoami` | Shows the organization, scope and expiry this device holds |
 | `speko-cli auth list` | Lists every terminal signed in to your account |
 | `speko-cli auth revoke <id>` | Signs out one device (`--all` for every device) |
 | `speko-cli init` | Writes Speko guidance for coding agents into this repository |
 | `speko-cli call --to <e164>` | Places a call, waits for it, prints the transcript |
 | `speko-cli logs <session_id>` | Call events, `--follow` to stream |
-| `speko-cli doctor` | Why calls are failing: credit, providers, scopes, last failure |
+| `speko-cli doctor` | Why calls are failing: sign-in, credit, router access |
 | `speko-cli top-up` | Prints a one-tap payment link that adds credit; you pick the amount on Stripe |
 | `speko-cli explain <CODE>` | What an error code means, and whether retrying helps |
-| `speko-cli bench [stage]` | Measured provider scores — the numbers routing decides on |
+| `speko-cli voice transcribe\|synthesize\|complete` | Speech and LLM calls on the router (needs `SPEKO_API_KEY`) |
 | `speko-cli eval` | Generate a test suite for an agent, run it, report regressions |
 | `speko-cli mcp` | Point an MCP client at Speko |
 
@@ -38,9 +43,9 @@ speko-cli logs <session_id> --follow            # events as they arrive
 speko-cli logs <session_id>                     # why a call failed
 ```
 
-`speko-cli call` prints the session id before it starts waiting, so the id survives
-a timeout or a Ctrl-C. `--no-wait` returns immediately. A call that ends
-`failed` exits 1, so a script placing calls in a loop can notice.
+`speko-cli call` prints the session and call ids before it starts waiting, so they
+survive a timeout or a Ctrl-C. `--no-wait` returns immediately. A call nobody
+answered exits 1, so a script placing calls in a loop can notice.
 
 `speko-cli init` writes a skill file, `.env.example` and an `AGENTS.md` block. It
 never writes a credential into the project, and never overwrites an existing
@@ -49,18 +54,23 @@ file without `--force`.
 ## When something fails
 
 ```bash
-speko-cli doctor                     # credit, provider usability, scopes, last failure
+speko-cli doctor                     # sign-in, credit, router access
 speko-cli explain INSUFFICIENT_CREDITS
 ```
 
 `doctor` exits non-zero when it finds something that will actually stop a call
-working, so it works as a precondition in a script. It states facts rather than
-verdicts — it names the provider that needs a key instead of reporting that
-routing failed, and points at the last failed session without guessing its
-cause.
+working, so it works as a precondition in a script. It checks the stored
+sign-in (`GET /v1/organization`), the credit balance (`GET /v1/credits/balance`)
+and, when `SPEKO_ROUTER_URL` and `SPEKO_API_KEY` are set, that the router
+accepts the key (`GET /v1/models`).
 
-Every error body carries `code`, `retryable` and `docs_url`, plus a `hint`
-where one has been written. `retryable` is the field to branch on.
+Errors print to stderr as a message and a `hint` where the server sent one
+(router errors also show their `code`); branch on the exit code. The API host's error body is
+`{ error, code, ... }`; the router's is `{ error: { code, message, hint,
+retryable, request_id } }`.
+
+`doctor` exits 2 for a configuration problem (a missing or invalid host) and 3
+when this device is not signed in, like the other commands.
 
 ## Proving a change did not break the agent
 
@@ -88,22 +98,25 @@ a test failure, because those need opposite responses.
 ## Choosing a provider
 
 ```bash
-speko-cli bench stt --language nb     # ranked by word error rate
-speko-cli bench llm                   # ranked by measured latency
-speko-cli bench session <session_id>  # what one call actually ran on
+speko-cli benchmarks lookup-benchmarks --data '{"language":"nb","modalities":["stt"]}'
 ```
 
-The stage boards need no credential — they are published measurements, and the
-person most likely to want them is deciding whether to sign up at all.
-`bench session` is the exception: a session belongs to a workspace, so it
-requires sign-in and exits 3 without it.
+The measured rankings per stage and language, from `POST /v1/benchmarks`.
+`bench` was removed in 1.0; see [MIGRATION.md](https://github.com/SpekoAI/cli/blob/next/MIGRATION.md).
 
-`—` means the metric was not measured; it never means zero, because the two are
-different facts and a cost of nothing would otherwise look like the cheapest
-option on the board.
+## Speech and LLM calls
 
-`bench session` does **not** explain why a stack was chosen. Nothing records
-that, so it reports what ran and what was measured about it, and says so.
+```bash
+export SPEKO_ROUTER_URL='https://router.example.com'   # your Speko router host
+export SPEKO_API_KEY=sk_speko_...
+speko-cli voice transcribe clip.wav --language en
+speko-cli voice synthesize --text "Hello" --output hello.pcm
+speko-cli voice complete --prompt "Say hello in French"
+```
+
+These call the router, which takes only API keys, not the CLI's login session.
+`transcribe` takes PCM16 WAV; `synthesize` writes 16-bit mono PCM at 24 kHz
+(`--sample-rate` to change it).
 
 ## MCP
 
@@ -210,7 +223,9 @@ terminal even though the same login works in both places.
 
 | Variable | Default |
 | --- | --- |
-| `SPEKO_API_URL` | `https://api.speko.dev` |
+| `SPEKO_API_URL` | none: required (the API host; login stores it) |
+| `SPEKO_ROUTER_URL` | none: required by the `voice` commands and the router check in `doctor` |
+| `SPEKO_API_KEY` | none: required by the `voice` commands (`sk_speko_…`) |
 | `SPEKO_DASHBOARD_URL` | `https://platform.speko.ai` |
 | `XDG_CONFIG_HOME` | `~/.config` |
 

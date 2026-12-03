@@ -1,238 +1,122 @@
-import { describe, expect, it } from 'vitest';
-import {
-  assessAgents,
-  buildChecks,
-  type Diagnostics,
-  formatChecks,
-  hasBlockingProblem,
-  vendorOf,
-} from './doctor.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const base: Diagnostics = {
-  identity: {
-    organization_id: 'org_1',
-    user_id: 'user_1',
-    principal: 'oauth-user',
-    session_origin: 'cli',
-    role: 'owner',
-    scopes: ['speko:read', 'speko:write', 'speko:execute'],
-    email: 'dev@example.com',
-  },
-  credit: { available_usd: 100, sufficient: true },
-  providers: {
-    usable: [
-      { provider: 'cartesia', byok: false, managed: true },
-      { provider: 'elevenlabs', byok: false, managed: true },
-      { provider: 'deepgram', byok: true, managed: false },
-    ],
-    unusable: [{ provider: 'anthropic', reason: 'no key' }],
-  },
-  constraints: [],
-  last_failure: null,
+const apiFetch = vi.fn();
+vi.mock('./api-client.js', async () => {
+  const actual = await vi.importActual<typeof import('./api-client.js')>('./api-client.js');
+  return { ...actual, apiFetch: (...args: unknown[]) => apiFetch(...args) };
+});
+
+const { ApiError } = await import('./api-client.js');
+const { buildChecks, formatChecks, hasBlockingProblem, runChecks } = await import('./doctor.js');
+type Findings = Parameters<typeof buildChecks>[0];
+
+const healthy: Findings = {
+  organization: { ok: true, value: { id: 'org_1', name: 'Acme' } },
+  balance: { ok: true, value: { balanceUsd: 12.5, currency: 'USD' } },
+  router: { ok: true, value: { models: 40 } },
 };
+const find = (f: Findings, label: string) => buildChecks(f).find((c) => c.label === label);
 
-const find = (d: Diagnostics, label: string) => buildChecks(d).find((c) => c.label === label);
+afterEach(() => {
+  apiFetch.mockReset();
+  vi.unstubAllEnvs();
+});
 
 describe('buildChecks', () => {
-  it('passes a healthy workspace with nothing to warn about', () => {
-    const checks = buildChecks(base);
-    expect(hasBlockingProblem(checks)).toBe(false);
-    expect(find(base, 'Credit')?.state).toBe('ok');
-    expect(find(base, 'Providers')?.detail).toContain('3 usable');
+  it('passes a healthy workspace', () => {
+    expect(hasBlockingProblem(buildChecks(healthy))).toBe(false);
+    expect(find(healthy, 'Signed in')?.detail).toBe('org Acme (org_1)');
+    expect(find(healthy, 'Credit')?.detail).toBe('$12.50 available');
+    expect(find(healthy, 'Router')?.detail).toContain('40 routable models');
   });
 
   it('warns, and blocks, when the workspace is out of credit', () => {
-    // Placing a call with no credit fails, and the failure does not say "no
-    // credit" anywhere a caller looks first.
-    const d: Diagnostics = { ...base, credit: { available_usd: 0, sufficient: false } };
-    expect(find(d, 'Credit')?.state).toBe('warn');
-    expect(hasBlockingProblem(buildChecks(d))).toBe(true);
+    const f: Findings = { ...healthy, balance: { ok: true, value: { balanceUsd: 0, currency: 'USD' } } };
+    expect(find(f, 'Credit')?.state).toBe('warn');
+    expect(hasBlockingProblem(buildChecks(f))).toBe(true);
   });
 
-  it('warns when no provider is usable at all', () => {
-    // The condition that reads from outside as "every adapter is broken".
-    const d: Diagnostics = {
-      ...base,
-      providers: { usable: [], unusable: [{ provider: 'cartesia', reason: 'no key' }] },
-    };
-    const check = find(d, 'Providers');
-    expect(check?.state).toBe('warn');
-    expect(check?.detail).toContain('Every session will fail regardless of the request');
-    expect(hasBlockingProblem(buildChecks(d))).toBe(true);
+  it('does not warn when the credential may not read billing', () => {
+    const f: Findings = { ...healthy, balance: { ok: false, status: 403, message: 'Forbidden' } };
+    expect(find(f, 'Credit')?.state).toBe('info');
   });
 
-  it('separates managed from bring-your-own-key in the count', () => {
-    // The distinction that decides whether a failure is provisioning or config.
-    expect(find(base, 'Providers')?.detail).toBe('3 usable (2 managed, 1 your own key only)');
+  it('says how to enable the router check rather than warning', () => {
+    const f: Findings = { ...healthy, router: null };
+    expect(find(f, 'Router')?.state).toBe('info');
+    expect(find(f, 'Router')?.detail).toContain('SPEKO_ROUTER_URL');
   });
 
-  it('names unusable providers rather than only counting them', () => {
-    const check = find(base, 'Not usable');
-    expect(check?.detail).toContain('anthropic');
+  it('warns with the router message when the key is refused', () => {
+    const f: Findings = { ...healthy, router: { ok: false, status: 401, message: 'Invalid API key' } };
+    expect(find(f, 'Router')).toMatchObject({ state: 'warn', detail: 'Invalid API key' });
   });
 
-  it('truncates a long unusable list but says that it did', () => {
-    const many = Array.from({ length: 12 }, (_, i) => ({
-      provider: `p${i}`,
-      reason: 'no key',
-    }));
-    const d: Diagnostics = { ...base, providers: { ...base.providers, unusable: many } };
-    const detail = find(d, 'Not usable')?.detail ?? '';
-    expect(detail.startsWith('12:')).toBe(true);
-    expect(detail).toContain('…');
-  });
-
-  it('mentions the CLI scope narrowing, which explains an unexpected 403', () => {
-    expect(find(base, 'Scopes')?.detail).toContain('cannot read org credentials');
-  });
-
-  it('does not mention it for a browser session', () => {
-    const d: Diagnostics = {
-      ...base,
-      identity: { ...base.identity, session_origin: 'browser' },
-    };
-    expect(find(d, 'Scopes')?.detail).not.toContain('cannot read');
-  });
-
-  it('points at the last failure without guessing its cause', () => {
-    const d: Diagnostics = {
-      ...base,
-      last_failure: { session_id: 'sess_9', status: 'failed', ended_at: null },
-    };
-    const check = find(d, 'Last failure');
-    expect(check?.detail).toContain('speko-cli logs sess_9');
-    // No verdict: the events carry failure_cause, and inventing one from a
-    // status is exactly the guess doctor exists to prevent.
-    expect(check?.state).toBe('info');
-  });
-
-  it('reports an unreadable balance as info, not as a failure', () => {
-    const d: Diagnostics = { ...base, credit: { available: null, note: 'Balance unavailable.' } };
-    expect(find(d, 'Credit')?.state).toBe('info');
-    expect(hasBlockingProblem(buildChecks(d))).toBe(false);
-  });
-
-  it('surfaces constraints that fail opaquely', () => {
-    const d: Diagnostics = {
-      ...base,
-      constraints: [
-        { provider: 'openai', applies_to: 'gpt-live-transcribe', constraint: 'Needs 24000 Hz.' },
-      ],
-    };
-    expect(find(d, 'gpt-live-transcribe')?.detail).toBe('Needs 24000 Hz.');
+  it('aligns labels', () => {
+    const lines = formatChecks(buildChecks(healthy));
+    expect(lines[0]).toMatch(/^ {2}✓ Signed in {2}org Acme/);
   });
 });
 
-describe('formatChecks', () => {
-  it('aligns labels and marks each state', () => {
-    const lines = formatChecks(buildChecks(base));
-    expect(lines[0]).toMatch(/^ {2}✓ Signed in\s+dev@example\.com/);
-    expect(lines.some((l) => l.includes('· Scopes'))).toBe(true);
+describe('runChecks', () => {
+  it('reads the organization and balance, and asks the router with the API key', async () => {
+    vi.stubEnv('SPEKO_ROUTER_URL', 'https://router.test/');
+    vi.stubEnv('SPEKO_API_KEY', 'sk_speko_test');
+    apiFetch.mockImplementation(async (path: string) =>
+      path === '/organization' ? { id: 'org_1', name: 'Acme' } : { balanceUsd: 3, currency: 'USD' },
+    );
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ models: [{}, {}] })));
+
+    const findings = await runChecks(fetchImpl as unknown as typeof fetch);
+
+    expect(findings.router).toEqual({ ok: true, value: { models: 2 } });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://router.test/v1/models');
+    expect((init.headers as Record<string, string>)['Authorization']).toBe('Bearer sk_speko_test');
+  });
+
+  it('skips the router when no key is set, and keeps an API error as a finding', async () => {
+    vi.stubEnv('SPEKO_API_KEY', '');
+    apiFetch.mockRejectedValue(new ApiError(401, 'Unauthorized'));
+    const fetchImpl = vi.fn();
+
+    const findings = await runChecks(fetchImpl as unknown as typeof fetch);
+
+    expect(findings.router).toBeNull();
+    expect(findings.organization).toEqual({ ok: false, status: 401, message: 'Unauthorized', kind: 'auth' });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 
-describe('assessAgents', () => {
-  const usable = ['csm', 'gradium', 'openai'];
-  const voices = [
-    { id: 'Ashley', vendor: 'inworld' },
-    { id: 'alloy', vendor: 'openai' },
-  ];
-
-  it('flags a stage whose allowlist names nothing reachable', () => {
-    // The real finding: an account reported all-green while its only agent
-    // allowlisted 4 STT and 4 TTS providers, none of them reachable. A cascade
-    // agent needs all three stages, so every call fails whatever it sends.
-    const [assessed] = assessAgents(
-      [
-        {
-          id: 'agent_1',
-          name: 'Front desk',
-          stackPreferences: {
-            allowedProviders: {
-              stt: ['assemblyai:universal-3-5-pro', 'soniox:stt-rt-v5'],
-              llm: ['openai:gpt-5.6-luna', 'anthropic:claude-haiku-4-5'],
-              tts: ['inworld:inworld-tts-2'],
-            },
-          },
-        },
-      ],
-      usable,
-      voices,
-    );
-
-    expect(assessed?.deadStages).toEqual(['stt', 'tts']);
-    // LLM survives because openai is reachable, so it is not reported.
-    expect(assessed?.usableByStage.llm).toEqual({ usable: 1, requested: 2 });
-  });
-
-  it('does not treat an empty allowlist as broken', () => {
-    // Empty means "router picks", which is the default and the common case.
-    // Warning on it would fire for almost every agent and teach the reader to
-    // skip this section.
-    const [assessed] = assessAgents(
-      [{ id: 'agent_2', name: 'Default', stackPreferences: { allowedProviders: {} } }],
-      usable,
-      voices,
-    );
-    expect(assessed?.deadStages).toEqual([]);
-  });
-
-  it('resolves a voice name to its vendor and checks that too', () => {
-    const [assessed] = assessAgents([{ id: 'a', name: 'A', voice: 'Ashley' }], usable, voices);
-    expect(assessed?.unreachableVoice).toEqual({ voice: 'Ashley', vendor: 'inworld' });
-  });
-
-  it('accepts a reachable voice without complaint', () => {
-    const [assessed] = assessAgents([{ id: 'a', name: 'A', voice: 'alloy' }], usable, voices);
-    expect(assessed?.unreachableVoice).toBeNull();
-  });
-
-  it('cannot check a voice it has no catalogue for, and says nothing rather than passing it', () => {
-    // The silent miss this replaced: /v1/voices wraps its list in `{ voices }`,
-    // the client assumed a bare array, so the catalogue arrived empty and every
-    // voice looked fine — including one on an unreachable vendor.
-    const [assessed] = assessAgents([{ id: 'a', name: 'A', voice: 'Ashley' }], usable, []);
-    expect(assessed?.unreachableVoice).toBeNull();
+describe('doctorExitCode', () => {
+  it('exits 3 when not signed in and 2 for a configuration problem', async () => {
+    const { doctorExitCode } = await import('./doctor.js');
+    const notSignedIn: Findings = {
+      ...healthy,
+      organization: { ok: false, status: 401, message: 'no', kind: 'auth' },
+    };
+    expect(doctorExitCode(notSignedIn, buildChecks(notSignedIn))).toBe(3);
+    const badHost: Findings = {
+      ...healthy,
+      router: { ok: false, status: null, message: 'bad host', kind: 'usage' },
+    };
+    expect(doctorExitCode(badHost, buildChecks(badHost))).toBe(2);
+    expect(doctorExitCode(healthy, buildChecks(healthy))).toBe(0);
   });
 });
 
-describe('vendorOf', () => {
-  it('takes the part before the colon', () => {
-    expect(vendorOf('cartesia:sonic-3.5')).toBe('cartesia');
-  });
+describe('doctor 403', () => {
+  it('exits 3 when the organization answers 403, and keeps a balance 403 informational', async () => {
+    const { doctorExitCode } = await import('./doctor.js');
+    apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/organization') throw new ApiError(403, 'Forbidden');
+      return { balanceUsd: 3, currency: 'USD' };
+    });
+    vi.stubEnv('SPEKO_API_KEY', '');
+    const lost = await runChecks(vi.fn() as unknown as typeof fetch);
+    expect(doctorExitCode(lost, buildChecks(lost))).toBe(3);
 
-  it('treats a bare id as its own vendor', () => {
-    expect(vendorOf('openai')).toBe('openai');
-  });
-});
-
-describe('buildChecks with agents', () => {
-  it('blocks when an agent cannot reach a stage', () => {
-    const agents = assessAgents(
-      [{ id: 'a', name: 'Front desk', stackPreferences: { allowedProviders: { stt: ['x:y'] } } }],
-      ['openai'],
-      [],
-    );
-    const checks = buildChecks(base, agents);
-    expect(hasBlockingProblem(checks)).toBe(true);
-  });
-
-  it('says so once when every agent is fine, rather than once per agent', () => {
-    const agents = assessAgents(
-      [
-        { id: 'a', name: 'A' },
-        { id: 'b', name: 'B' },
-      ],
-      ['openai'],
-      [],
-    );
-    const checks = buildChecks(base, agents);
-    expect(checks.filter((c) => c.label === 'Agents')).toHaveLength(1);
-    expect(hasBlockingProblem(checks)).toBe(false);
-  });
-
-  it('omits the section entirely when the agent list could not be read', () => {
-    const checks = buildChecks(base, null);
-    expect(checks.some((c) => c.label === 'Agents')).toBe(false);
+    const billing: Findings = { ...healthy, balance: { ok: false, status: 403, message: 'Forbidden', kind: 'other' } };
+    expect(doctorExitCode(billing, buildChecks(billing))).toBe(0);
   });
 });

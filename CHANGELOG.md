@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.0
+
+For the new Speko platform. Published under the npm dist-tag `next` until the
+platform swap. See [MIGRATION.md](https://github.com/SpekoAI/cli/blob/next/MIGRATION.md).
+
+- `SPEKO_API_URL` is required: there is no default host. Login stores it.
+- New `speko-cli voice transcribe|synthesize|complete` call the router
+  (`SPEKO_ROUTER_URL`) with an API key from `SPEKO_API_KEY`. The generated
+  `voice transcribe`, `voice synthesize` and `voice complete` operations are gone.
+- `call` prints the call id next to the session id, reads the transcript from
+  `/v1/sessions/{id}/transcript` and the report from `/v1/calls/{id}/report`,
+  and exits 1 when nobody answered.
+- `logs` prints the platform's call events: time, type, source and leg.
+- `doctor` checks sign-in, credit and router access. It no longer reads
+  `/v1/diagnostics`, which the new platform does not serve.
+- `whoami` shows the organization from `/v1/organization`.
+- `bench` is removed: `/v1/benchmarks/scores` is not served. Use
+  `speko-cli benchmarks lookup-benchmarks`.
+- The command table is generated from `spec/openapi.json`, pinned in this repo.
+
 ## 0.1.5
 
 - `speko-cli top-up` prints a one-tap payment link for the signed-in

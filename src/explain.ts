@@ -1,4 +1,4 @@
-import { API_URL } from './constants.js';
+import { apiUrl } from './constants.js';
 import { readCredentials, userAgent } from './credentials.js';
 import { CLI_VERSION } from './version.js';
 
@@ -27,7 +27,7 @@ export async function fetchExplanation(
   code: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ErrorExplanation | null> {
-  const base = readCredentials()?.apiUrl || API_URL;
+  const base = readCredentials()?.apiUrl || apiUrl();
   const response = await fetchImpl(`${base}/v1/errors/${encodeURIComponent(code.toUpperCase())}`, {
     headers: { 'User-Agent': userAgent(CLI_VERSION) },
   });

@@ -6,16 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * The four shapes a generated command can get back.
  *
- * Five operations in the generated set do not answer in JSON — `synthesize`
- * (binary audio), `transcribe`, `complete` and the SMS stream (server-sent
- * events), and the agent analysis export (CSV). Every one of them used to throw
- * `SyntaxError` on a successful response, because the client parsed any
- * non-empty body as JSON before looking at what it was.
+ * Some operations do not answer in JSON: the SMS stream (server-sent events)
+ * and the agent analysis export (CSV). The binary path has no generated
+ * operation left since the voice calls moved to the router, so it is
+ * exercised through a stand-in command.
  *
  * `apiRequest` is stubbed rather than `fetch`, so these exercise the dispatch
- * itself. The CSV path is additionally verified against the live server; the
- * binary and SSE paths cannot be, because reaching them needs TTS/STT provider
- * credentials that a local stack does not have.
+ * itself.
  */
 const apiRequest = vi.fn();
 vi.mock('./api-client.js', async () => {
@@ -31,6 +28,9 @@ const commandNamed = (name: string) => {
   if (!found) throw new Error(`no generated command ${name}`);
   return found;
 };
+
+/** A stand-in operation that answers with audio. */
+const binaryCommand = () => ({ ...commandNamed('list-agents'), name: 'binary', method: 'POST', body: 'optional' as const });
 
 const respondWith = (body: string | Uint8Array | ReadableStream | null, type: string) => {
   apiRequest.mockResolvedValueOnce(
@@ -54,7 +54,7 @@ describe('non-JSON responses', () => {
 
   it('refuses to print binary to the terminal, and says how to get it', async () => {
     respondWith(new Uint8Array([0x52, 0x49, 0x46, 0x46]), 'application/octet-stream');
-    const failure = runGeneratedCommand(commandNamed('synthesize'), [
+    const failure = runGeneratedCommand(binaryCommand(), [
       '--data',
       '{"intent":{"language":"en"},"text":"hi"}',
     ]);
@@ -66,7 +66,7 @@ describe('non-JSON responses', () => {
   it('writes binary to the file it was given', async () => {
     const target = join(tmpdir(), `speko-cli-test-${Date.now()}.bin`);
     respondWith(new Uint8Array([0x52, 0x49, 0x46, 0x46]), 'application/octet-stream');
-    const result = await runGeneratedCommand(commandNamed('synthesize'), [
+    const result = await runGeneratedCommand(binaryCommand(), [
       '--data',
       '{"intent":{"language":"en"},"text":"hi"}',
       '--output',
@@ -101,10 +101,7 @@ describe('non-JSON responses', () => {
         return true;
       });
 
-    const result = await runGeneratedCommand(commandNamed('complete'), [
-      '--data',
-      '{"intent":{"language":"en"},"messages":[]}',
-    ]);
+    const result = await runGeneratedCommand(commandNamed('stream-sms-events'), []);
     spy.mockRestore();
 
     expect(result.exitCode).toBe(0);
@@ -116,5 +113,21 @@ describe('non-JSON responses', () => {
     respondWith('{"agents":[]}', 'application/json');
     const result = await runGeneratedCommand(commandNamed('list-agents'), []);
     expect(result.data).toEqual({ agents: [] });
+  });
+});
+
+describe('renamed query options', () => {
+  it('refuses the old callback filter spelling instead of listing every callback', async () => {
+    const result = await runGeneratedCommand(commandNamed('list-scheduled-callbacks'), [
+      '--source_session_id',
+      '00000000-0000-4000-8000-000000000000',
+    ]);
+    expect(result.exitCode).toBe(2);
+    expect(result.lines.join('\n')).toContain('--sourceSessionId');
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+
+  it('names the session id in end-call usage', () => {
+    expect(commandNamed('end-call').pathParams.map((p) => p.name)).toEqual(['sessionId']);
   });
 });

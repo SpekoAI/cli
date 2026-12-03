@@ -1,6 +1,7 @@
-import { API_URL, AUTH_BASE_PATH } from './constants.js';
+import { apiUrl, AUTH_BASE_PATH, checkedHost } from './constants.js';
 import {
   clearPending,
+  readPending,
   deviceLabel,
   type PendingLogin,
   pendingIsLive,
@@ -70,8 +71,13 @@ export class LoginError extends Error {
   }
 }
 
-function authUrl(path: string): string {
-  return `${API_URL}${AUTH_BASE_PATH}${path}`;
+function authUrl(path: string, base: string = apiUrl()): string {
+  return `${base}${AUTH_BASE_PATH}${path}`;
+}
+
+/** The host a pending grant was issued by: a grant is not portable across hosts. */
+export function pendingHost(pending: { readonly apiUrl: string }): string {
+  return pending.apiUrl ? checkedHost(pending.apiUrl, 'The API host of the pending sign-in') : apiUrl();
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -84,7 +90,7 @@ async function readJson(response: Response): Promise<unknown> {
     // server answered — a proxy, an SSO wall, an error page. Say so rather than
     // reporting a parse failure the user cannot act on.
     throw new LoginError(
-      `Unexpected response from ${API_URL} (HTTP ${response.status}).`,
+      `Unexpected response from the API host (HTTP ${response.status}).`,
       'Check SPEKO_API_URL, or whether a proxy is intercepting the request.',
     );
   }
@@ -104,7 +110,7 @@ export async function requestDeviceCode(
     },
     body: JSON.stringify({ client_id: CLI_CLIENT_ID, scope: CLI_SCOPE }),
   }).catch(() => {
-    throw new LoginError(`Could not reach ${API_URL}.`, 'Check your connection, then try again.');
+    throw new LoginError(`Could not reach ${new URL(apiUrl()).origin}.`, 'Check your connection, then try again.');
   });
 
   const body = await readJson(response);
@@ -164,9 +170,12 @@ export async function pollForToken(
     readonly wait?: (ms: number) => Promise<void>;
     /** Called before each wait, so a terminal can show a countdown. */
     readonly onTick?: (secondsRemaining: number) => void;
+    /** The host that issued the code; defaults to SPEKO_API_URL. */
+    readonly apiBase?: string;
   } = {},
 ): Promise<PollOutcome> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const base = options.apiBase ?? apiUrl();
   const now = options.now ?? Date.now;
   const wait = options.wait ?? sleep;
 
@@ -177,7 +186,7 @@ export async function pollForToken(
     options.onTick?.(Math.max(0, Math.round((deadline - now()) / 1000)));
     await wait(intervalSeconds * 1000);
 
-    const response = await fetchImpl(authUrl('/device/token'), {
+    const response = await fetchImpl(authUrl('/device/token', base), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -206,7 +215,7 @@ export async function pollForToken(
       const credentials: StoredCredentials = {
         accessToken: token.access_token,
         expiresAt,
-        apiUrl: API_URL,
+        apiUrl: base,
         clientId: CLI_CLIENT_ID,
         scope: token.scope ?? CLI_SCOPE,
       };
@@ -250,7 +259,7 @@ export async function startLogin(): Promise<DeviceCodeResponse> {
     verificationUri: code.verification_uri_complete ?? code.verification_uri,
     intervalSeconds: code.interval,
     expiresAt: new Date(Date.now() + code.expires_in * 1000).toISOString(),
-    apiUrl: API_URL,
+    apiUrl: apiUrl(),
   });
   return code;
 }
@@ -269,16 +278,22 @@ export type ResumeOutcome =
  * `pollForToken`. This is for the non-blocking path, where the honest answer to
  * "am I signed in yet" is whatever the server says this instant.
  */
+/** Clears the pending grant only if it is still this one: another terminal may have started a newer one. */
+function clearOwnPending(pending: PendingLogin): void {
+  if (readPending()?.deviceCode === pending.deviceCode) clearPending();
+}
+
 export async function resumeLogin(
   pending: PendingLogin,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ResumeOutcome> {
   if (!pendingIsLive(pending)) {
-    clearPending();
+    clearOwnPending(pending);
     return { kind: 'expired' };
   }
 
-  const response = await fetchImpl(authUrl('/device/token'), {
+  const base = pendingHost(pending);
+  const response = await fetchImpl(authUrl('/device/token', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'User-Agent': userAgent(CLI_VERSION) },
     body: JSON.stringify({
@@ -301,22 +316,22 @@ export async function resumeLogin(
       expiresAt: new Date(
         Date.now() + (typeof token.expires_in === 'number' ? token.expires_in : 0) * 1000,
       ).toISOString(),
-      apiUrl: pending.apiUrl || API_URL,
+      apiUrl: base,
       clientId: CLI_CLIENT_ID,
       scope: token.scope ?? CLI_SCOPE,
     };
     writeCredentials(credentials);
-    clearPending();
+    clearOwnPending(pending);
     return { kind: 'approved', credentials };
   }
 
   const error = ((body ?? {}) as OAuthErrorBody).error;
   if (error === 'access_denied') {
-    clearPending();
+    clearOwnPending(pending);
     return { kind: 'denied' };
   }
   if (error === 'expired_token') {
-    clearPending();
+    clearOwnPending(pending);
     return { kind: 'expired' };
   }
   // `authorization_pending` and `slow_down` both mean "not yet".

@@ -14,9 +14,10 @@ import { UsageError } from './constants.js';
  * exists to remove.
  */
 
+/** `POST /v1/sessions/phone`: the agent session and the call carrying it. */
 export interface PhoneSessionResponse {
   readonly sessionId: string;
-  readonly callControlId?: string | null;
+  readonly callId: string;
   readonly roomName?: string | null;
   readonly status?: string | null;
   readonly to?: string | null;
@@ -34,15 +35,8 @@ export interface TranscriptTurn {
 }
 
 /**
- * `GET /v1/calls/{id}` returns the transcript as `{ entries: [...] }`, not as a
- * bare array.
- *
- * Typing it as an array meant `speko-cli call` printed "(no transcript
- * captured)" after a perfectly good call — the one output the command exists to
- * produce. It surfaced only once there were real sessions to read, because
- * every earlier test either failed before a transcript existed or asserted
- * against a fixture I had shaped myself. Both forms are accepted so a fixture
- * and the live API cannot disagree again.
+ * `GET /v1/sessions/{id}/transcript` returns `{ entries: [...] }`. A bare
+ * array is still accepted so a fixture and the API cannot disagree.
  */
 export type TranscriptField =
   | readonly TranscriptTurn[]
@@ -59,48 +53,46 @@ export function transcriptTurns(transcript: TranscriptField | undefined): Transc
   return entries ? [...entries] : [];
 }
 
-export interface CallDetail {
+/** One leg of a call, as `GET /v1/calls/{id}` returns it. */
+export interface CallLeg {
   readonly id: string;
-  readonly status?: string | null;
-  readonly ended_at?: string | null;
-  readonly duration_seconds?: number | null;
-  readonly transcript?: TranscriptField;
-  readonly report?: unknown;
-}
-
-export interface CallEvent {
-  readonly id: string;
-  readonly event_type: string;
-  readonly occurred_at: string;
-  readonly provider?: string | null;
-  readonly status?: string | null;
-  readonly failure_cause?: string | null;
-  readonly sip_status_code?: number | null;
-  readonly sip_status?: string | null;
+  readonly role: string;
+  readonly status: string;
+  readonly answeredAt?: string | null;
+  readonly endedAt?: string | null;
+  readonly endReason?: string | null;
+  readonly billableSeconds?: number | null;
 }
 
 /**
- * Statuses that mean the call is over.
- *
- * Used only as a SECONDARY signal. `ended_at` is the primary one, because it
- * cannot be wrong: a session carrying an end timestamp is finished whatever its
- * status string happens to say, and a new status added server-side would
- * otherwise make this CLI poll a completed call until it timed out. Both
- * spellings of cancelled appear in the schema.
+ * `GET /v1/calls/{id}`. The id may be the call's or its session's. The
+ * transcript and report are separate reads (`getTranscript`, `getReport`).
  */
-const TERMINAL_STATUSES = new Set([
-  'completed',
-  'ended',
-  'failed',
-  'busy',
-  'canceled',
-  'cancelled',
-  'no_answer',
-]);
+export interface CallDetail {
+  readonly id: string;
+  readonly sessionId?: string | null;
+  readonly status?: 'active' | 'ended' | null;
+  readonly endedAt?: string | null;
+  readonly legs?: readonly CallLeg[];
+}
 
+/** `GET /v1/calls/{id}/events`: carrier and edge events per leg. Events carry no id. */
+export interface CallEvent {
+  readonly legId: string;
+  readonly source: string;
+  readonly type: string;
+  readonly occurredAt: string;
+  readonly applied?: boolean;
+}
+
+/** `endedAt` or `status: ended`: either one means the call is over. */
 export function isFinished(call: CallDetail): boolean {
-  if (call.ended_at) return true;
-  return call.status ? TERMINAL_STATUSES.has(call.status) : false;
+  return Boolean(call.endedAt) || call.status === 'ended';
+}
+
+/** The caller's leg: the one whose status says how the call went. */
+export function primaryLeg(call: CallDetail): CallLeg | undefined {
+  return call.legs?.find((leg) => leg.role === 'primary') ?? call.legs?.[0];
 }
 
 export interface CallFlags {
@@ -182,6 +174,19 @@ export function getCall(id: string): Promise<CallDetail> {
   return apiFetch<CallDetail>(`/calls/${encodeURIComponent(id)}`);
 }
 
+export function getTranscript(sessionId: string): Promise<TranscriptField> {
+  return apiFetch<TranscriptField>(`/sessions/${encodeURIComponent(sessionId)}/transcript`);
+}
+
+/**
+ * `GET /v1/calls/{id}/report`: the post-call report, or a pending marker
+ * while it is being written. `null` when the call has none, so a missing
+ * report never hides the transcript.
+ */
+export function getReport(callId: string): Promise<unknown> {
+  return apiFetch<unknown>(`/calls/${encodeURIComponent(callId)}/report`).catch(() => null);
+}
+
 export function listCallEvents(id: string): Promise<{ events: CallEvent[] }> {
   return apiFetch<{ events: CallEvent[] }>(`/calls/${encodeURIComponent(id)}/events`);
 }
@@ -246,25 +251,15 @@ export function formatTranscript(turns: readonly TranscriptTurn[]): string[] {
   return turns.map((turn) => `${turnRole(turn).padEnd(9)} ${turnText(turn)}`.trimEnd());
 }
 
-/**
- * One line per event, leading with what went wrong when something did.
- *
- * `failure_cause` and `sip_status` are the fields that explain a failed call,
- * and burying them inside a payload dump is how a caller ends up reading a JSON
- * blob to find out that the number was busy.
- */
+/** One line per event: time, type, where it came from, and the leg. */
 export function formatEvent(event: CallEvent): string {
-  const time = event.occurred_at.slice(11, 19) || event.occurred_at;
-  const parts = [time, event.event_type];
-  if (event.status) parts.push(event.status);
-  if (event.failure_cause) parts.push(`cause=${event.failure_cause}`);
-  if (event.sip_status_code || event.sip_status) {
-    parts.push(
-      `sip=${event.sip_status_code ?? ''}${event.sip_status ? ` ${event.sip_status}` : ''}`.trim(),
-    );
-  }
-  if (event.provider) parts.push(`(${event.provider})`);
-  return parts.join('  ');
+  const time = event.occurredAt.slice(11, 19) || event.occurredAt;
+  return [time, event.type, `(${event.source})`, `leg=${event.legId}`].join('  ');
+}
+
+/** Events have no id, so a repeat is the same leg, type and time. */
+export function eventKey(event: CallEvent): string {
+  return `${event.legId}|${event.type}|${event.occurredAt}`;
 }
 
 export interface FollowOptions {
@@ -279,7 +274,7 @@ export interface FollowOptions {
 
 /**
  * Streams events by polling, since the API exposes no cursor and no stream for
- * them. Seen ids are tracked so a re-fetch does not reprint the log, and the
+ * them. Seen events are tracked so a re-fetch does not reprint the log, and the
  * loop stops once the call itself has ended — a follow that ran forever on a
  * finished call would look like a hang.
  */
@@ -297,8 +292,9 @@ export async function followEvents(id: string, options: FollowOptions): Promise<
   while (now() < deadline) {
     const { events } = await fetchEvents(id);
     for (const event of events) {
-      if (seen.has(event.id)) continue;
-      seen.add(event.id);
+      const key = eventKey(event);
+      if (seen.has(key)) continue;
+      seen.add(key);
       options.onEvent(event);
     }
 

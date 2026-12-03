@@ -30,10 +30,24 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const SPEC_PATH = join(here, '../../../apps/docs/content/openapi.json');
+// A copy of the legacy platform's apps/docs/content/openapi.json at
+// SpekoAI/platform 2b628e52db38715df6ca0480e0e213ea00ff8020, the spec this
+// table was last generated from. The new platform emits no OpenAPI document
+// yet; every operation kept here was checked against its routes at
+// SpekoAI/platform-next 241c1940, and three were edited to the cell: the
+// callbacks list takes sourceSessionId, report finalize takes no body, and a
+// WhatsApp connection takes no appSecret. Replace this file when it does.
+const SPEC_PATH = join(here, '../spec/openapi.json');
 const OUT_PATH = join(here, '../src/generated/commands.ts');
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
+
+/**
+ * Operations the new platform serves on the router, not the API host. They
+ * are the hand-written `speko-cli voice` commands (src/voice.ts), which send an
+ * API key to SPEKO_ROUTER_URL.
+ */
+const ROUTER_PATHS = new Set(['/v1/transcribe', '/v1/synthesize', '/v1/complete']);
 
 /** Brand names kept as one word, so `WhatsApp` is `whatsapp`, not `whats-app`. */
 const BRAND_WORDS = [['WhatsApp', 'Whatsapp']];
@@ -190,6 +204,7 @@ function responseListKey(op, spec, path) {
 function collect(spec) {
   const commands = [];
   for (const [path, methods] of Object.entries(spec.paths)) {
+    if (ROUTER_PATHS.has(path)) continue;
     for (const method of METHODS) {
       const op = methods[method];
       if (!op) continue;
@@ -305,7 +320,7 @@ function render(commands) {
 
   return `// GENERATED FILE — DO NOT EDIT.
 //
-// Produced by scripts/generate-commands.mjs from apps/docs/content/openapi.json.
+// Produced by scripts/generate-commands.mjs from spec/openapi.json.
 // Regenerate with \`node scripts/generate-commands.mjs\`; \`--check\` fails when
 // this file is out of date, which is what stops the CLI and the server from
 // describing different APIs.

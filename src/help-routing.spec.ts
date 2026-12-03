@@ -101,7 +101,7 @@ describe('help never performs the action', () => {
       ['agents', 'bogus', '--help'],
       ['login', '--help'],
       ['eval', '--help'],
-      ['bench', '--help'],
+      ['voice', 'transcribe', '--help'],
     ]) {
       await run(argv);
     }
