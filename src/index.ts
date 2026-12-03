@@ -597,7 +597,7 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
 async function pollPending(pending: ReturnType<typeof readPending>) {
   if (!pending) throw new LoginError('No sign-in is in progress.');
   const { pollForToken, pendingHost } = await import('./device-login.js');
-  const { clearPending, writeCredentials } = await import('./credentials.js');
+  const { clearPending, readPending: currentPending, writeCredentials } = await import('./credentials.js');
   const outcome = await pollForToken(
     {
       device_code: pending.deviceCode,
@@ -609,7 +609,8 @@ async function pollPending(pending: ReturnType<typeof readPending>) {
     { apiBase: pendingHost(pending) },
   );
   if (outcome.kind === 'approved') writeCredentials(outcome.credentials);
-  clearPending();
+  // Another terminal may have started a newer grant meanwhile; keep it.
+  if (currentPending()?.deviceCode === pending.deviceCode) clearPending();
   return outcome;
 }
 
@@ -701,7 +702,8 @@ async function whoami(out: Output): Promise<ExitCode> {
     return EXIT.auth;
   }
 
-  const api = credentials.apiUrl ? checkedHost(credentials.apiUrl, 'The stored API host') : apiUrl();
+  // Only the origin is shown: a path is never needed to tell hosts apart.
+  const api = new URL(credentials.apiUrl ? checkedHost(credentials.apiUrl, 'The stored API host') : apiUrl()).origin;
   if (identity) out.text(`Org      ${identity.name} (${identity.id})`);
   out.text(`Device   ${deviceLabel()}`);
   out.text(`API      ${api}`);

@@ -115,7 +115,7 @@ export async function apiRequest(
       ...options.headers,
     },
   }).catch(() => {
-    throw new ApiError(0, `Could not reach ${base}.`, 'Check your connection, then try again.');
+    throw new ApiError(0, `Could not reach ${new URL(base).origin}.`, 'Check your connection, then try again.');
   });
 
   if (response.status === 401) {

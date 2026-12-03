@@ -109,7 +109,7 @@ export async function requestDeviceCode(
     },
     body: JSON.stringify({ client_id: CLI_CLIENT_ID, scope: CLI_SCOPE }),
   }).catch(() => {
-    throw new LoginError(`Could not reach ${apiUrl()}.`, 'Check your connection, then try again.');
+    throw new LoginError(`Could not reach ${new URL(apiUrl()).origin}.`, 'Check your connection, then try again.');
   });
 
   const body = await readJson(response);

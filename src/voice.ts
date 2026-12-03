@@ -238,11 +238,11 @@ function requireFlagValues(args: readonly string[]): void {
     const name = arg.slice(2, eq === -1 ? undefined : eq);
     if (!VALUE_FLAGS.has(name)) continue;
     if (eq !== -1) {
-      if (arg.slice(eq + 1).trim() === '') throw new UsageError(`--${name} needs a value.`);
+      if (arg.slice(eq + 1) === '') throw new UsageError(`--${name} needs a value.`);
       continue;
     }
     const next = args[i + 1];
-    if (next === undefined || next.startsWith('--') || next.trim() === '') {
+    if (next === undefined || next.startsWith('--') || next === '') {
       throw new UsageError(`--${name} needs a value.`);
     }
   }

@@ -2911,7 +2911,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CallReport"
+                  "$ref": "#/components/schemas/CallReportRead"
                 }
               }
             }
@@ -2941,7 +2941,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CallReport"
+                  "$ref": "#/components/schemas/CallReportRead"
                 }
               }
             }
@@ -4714,7 +4714,7 @@
             }
           },
           "400": {
-            "description": "`WHATSAPP_TOKEN_INVALID`: Meta refused the token for that phone number ID. `WHATSAPP_APP_SECRET_INVALID`: the app secret does not belong to the Meta app that issued the token. `WHATSAPP_NUMBER_NOT_CLOUD_API`: the number is not registered on the WhatsApp Cloud API (not registered at all, or on the On-Premises API). `WHATSAPP_NUMBER_ON_BUSINESS_APP`: the number is also in use with the WhatsApp Business app; calling needs a number used only with the Cloud API. `VALIDATION_ERROR`: the body failed validation (for example a phone number in place of the phone number ID). `AGENT_S2S_PIN_NOT_PHONE_HOSTABLE`: the agent cannot answer calls.",
+            "description": "`WHATSAPP_TOKEN_INVALID`: Meta refused the token for that phone number ID. `WHATSAPP_NUMBER_NOT_CLOUD_API`: the number is not registered on the WhatsApp Cloud API (not registered at all, or on the On-Premises API). `WHATSAPP_NUMBER_ON_BUSINESS_APP`: the number is also in use with the WhatsApp Business app; calling needs a number used only with the Cloud API. `VALIDATION_ERROR`: the body failed validation (for example a phone number in place of the phone number ID). `AGENT_S2S_PIN_NOT_PHONE_HOSTABLE`: the agent cannot answer calls.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4725,12 +4725,6 @@
                     "value": {
                       "error": "Meta refused this access token for that phone number ID.",
                       "code": "WHATSAPP_TOKEN_INVALID"
-                    }
-                  },
-                  "WHATSAPP_APP_SECRET_INVALID": {
-                    "value": {
-                      "error": "This app secret does not belong to the Meta app that issued the access token.",
-                      "code": "WHATSAPP_APP_SECRET_INVALID"
                     }
                   },
                   "WHATSAPP_NUMBER_NOT_CLOUD_API": {
@@ -9053,6 +9047,7 @@
           "e164",
           "displayName",
           "agentId",
+          "status",
           "callingStatus",
           "callingStatusCheckedAt",
           "connection",
@@ -9060,92 +9055,65 @@
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           "phoneNumberId": {
-            "type": "string",
-            "description": "Meta's phone number ID."
+            "description": "Meta's phone number ID.",
+            "type": "string"
           },
           "e164": {
             "type": "string"
           },
           "displayName": {
-            "type": "string",
-            "nullable": true
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "agentId": {
+            "description": "`null` when no agent answers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
             "type": "string",
-            "nullable": true,
-            "description": "`null` when no agent answers."
+            "enum": [
+              "staged",
+              "active",
+              "withdrawing"
+            ],
+            "description": "`staged` until the SIP edge holds the number, then `active`; `withdrawing` while the edge drops it."
           },
           "callingStatus": {
+            "description": "Whether Meta lets the number take calls. `unknown` when Meta could not be read. Calls reach the agent only when `enabled`.",
             "type": "string",
             "enum": [
               "enabled",
               "disabled",
               "unknown"
-            ],
-            "description": "Whether Meta lets the number take calls. `unknown` when Meta could not be read. Calls reach the agent only when `enabled`."
-          },
-          "callingStatusCheckedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "connection": {
-            "description": "How the number reaches Speko. `customer_app` is your own Meta app and carries the webhook settings it needs. `platform` is Speko's app.",
-            "oneOf": [
-              {
-                "type": "object",
-                "required": [
-                  "id",
-                  "kind"
-                ],
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "kind": {
-                    "type": "string",
-                    "const": "platform"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "id",
-                  "kind",
-                  "webhookUrl",
-                  "verifyToken"
-                ],
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "kind": {
-                    "type": "string",
-                    "const": "customer_app"
-                  },
-                  "webhookUrl": {
-                    "type": "string",
-                    "format": "uri",
-                    "description": "Callback URL for your Meta app's WhatsApp webhook."
-                  },
-                  "verifyToken": {
-                    "type": "string",
-                    "description": "Verify token for your Meta app's WhatsApp webhook."
-                  }
-                }
-              }
             ]
           },
+          "callingStatusCheckedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            }
+          },
           "createdAt": {
-            "type": "string",
-            "format": "date-time"
+            "type": "string"
           }
         }
       },
@@ -13683,6 +13651,73 @@
           }
         }
       },
+      "CallReportRead": {
+        "type": "object",
+        "description": "A call's post-call report as the cell returns it; `call_id` and `session_id` both carry the session id.",
+        "required": [
+          "call_id",
+          "session_id",
+          "summary",
+          "outcome",
+          "outcome_label",
+          "analysis_status",
+          "structured_data",
+          "custom_data",
+          "criteria_results",
+          "transcript",
+          "created_at"
+        ],
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "outcome_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "analysis_status": {
+            "type": "string"
+          },
+          "structured_data": {
+            "type": "object",
+            "required": [
+              "custom_data"
+            ],
+            "properties": {
+              "custom_data": {}
+            }
+          },
+          "custom_data": {},
+          "criteria_results": {},
+          "transcript": {
+            "type": "object",
+            "required": [
+              "entries"
+            ],
+            "properties": {
+              "entries": {
+                "type": "array",
+                "items": {}
+              }
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "CallReport": {
         "type": "object",
         "required": [
@@ -14327,7 +14362,6 @@
         "type": "string",
         "enum": [
           "scheduled",
-          "dispatching",
           "dispatched",
           "cancelled",
           "failed"
