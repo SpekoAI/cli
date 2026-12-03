@@ -199,3 +199,11 @@ describe('review round 2', () => {
     expect(() => checkedHost('https://api.test/#x', 'X')).toThrow(UsageError);
   });
 });
+
+describe('review round 4', () => {
+  it('refuses a whitespace-only prompt', async () => {
+    const { voice } = await import('./voice.js');
+    const out = { text: () => undefined, json: () => undefined } as never;
+    await expect(voice(out, ['voice', 'complete', '--prompt', '  '])).rejects.toThrow(UsageError);
+  });
+});

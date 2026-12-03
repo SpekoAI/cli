@@ -230,6 +230,9 @@ const VALUE_FLAGS = new Set([
   'provider', 'model', 'sample-rate', 'max-output-tokens',
 ]);
 
+/** Empty is never a value; whitespace only is one solely for a file name. */
+const blank = (name: string, value: string) => (name === 'output' ? value === '' : value.trim() === '');
+
 function requireFlagValues(args: readonly string[]): void {
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -238,11 +241,11 @@ function requireFlagValues(args: readonly string[]): void {
     const name = arg.slice(2, eq === -1 ? undefined : eq);
     if (!VALUE_FLAGS.has(name)) continue;
     if (eq !== -1) {
-      if (arg.slice(eq + 1) === '') throw new UsageError(`--${name} needs a value.`);
+      if (blank(name, arg.slice(eq + 1))) throw new UsageError(`--${name} needs a value.`);
       continue;
     }
     const next = args[i + 1];
-    if (next === undefined || next.startsWith('--') || next === '') {
+    if (next === undefined || next.startsWith('--') || blank(name, next)) {
       throw new UsageError(`--${name} needs a value.`);
     }
   }

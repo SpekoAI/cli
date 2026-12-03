@@ -1,6 +1,7 @@
 import { apiUrl, AUTH_BASE_PATH, checkedHost } from './constants.js';
 import {
   clearPending,
+  readPending,
   deviceLabel,
   type PendingLogin,
   pendingIsLive,
@@ -89,7 +90,7 @@ async function readJson(response: Response): Promise<unknown> {
     // server answered — a proxy, an SSO wall, an error page. Say so rather than
     // reporting a parse failure the user cannot act on.
     throw new LoginError(
-      `Unexpected response from ${apiUrl()} (HTTP ${response.status}).`,
+      `Unexpected response from the API host (HTTP ${response.status}).`,
       'Check SPEKO_API_URL, or whether a proxy is intercepting the request.',
     );
   }
@@ -277,12 +278,17 @@ export type ResumeOutcome =
  * `pollForToken`. This is for the non-blocking path, where the honest answer to
  * "am I signed in yet" is whatever the server says this instant.
  */
+/** Clears the pending grant only if it is still this one: another terminal may have started a newer one. */
+function clearOwnPending(pending: PendingLogin): void {
+  if (readPending()?.deviceCode === pending.deviceCode) clearPending();
+}
+
 export async function resumeLogin(
   pending: PendingLogin,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ResumeOutcome> {
   if (!pendingIsLive(pending)) {
-    clearPending();
+    clearOwnPending(pending);
     return { kind: 'expired' };
   }
 
@@ -315,17 +321,17 @@ export async function resumeLogin(
       scope: token.scope ?? CLI_SCOPE,
     };
     writeCredentials(credentials);
-    clearPending();
+    clearOwnPending(pending);
     return { kind: 'approved', credentials };
   }
 
   const error = ((body ?? {}) as OAuthErrorBody).error;
   if (error === 'access_denied') {
-    clearPending();
+    clearOwnPending(pending);
     return { kind: 'denied' };
   }
   if (error === 'expired_token') {
-    clearPending();
+    clearOwnPending(pending);
     return { kind: 'expired' };
   }
   // `authorization_pending` and `slow_down` both mean "not yet".

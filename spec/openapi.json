@@ -2978,6 +2978,26 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "`REPORT_NOT_FOUND`: this call has no report and none is due (for example a refused inbound call, or a workspace whose residency sends no call content to the judge). `NOT_FOUND`: no such call.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`CALL_NOT_ENDED`: the call is still live. Its report is written after it ends.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -4781,7 +4801,7 @@
             }
           },
           "409": {
-            "description": "`WHATSAPP_NUMBER_ALREADY_CONNECTED`: the number is already connected to Speko, by another workspace, through Speko's own app, or with another access token or app secret. `AGENT_ALREADY_LINKED`: the agent already answers another WhatsApp number.",
+            "description": "`WHATSAPP_NUMBER_ALREADY_CONNECTED`: the number is already connected to Speko, by another workspace, through Speko's own app, or with another access token. `WHATSAPP_CONNECT_IN_PROGRESS`: a connect for this number is still being provisioned; retry shortly. `AGENT_ALREADY_LINKED`: the agent already answers another WhatsApp number.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4805,7 +4825,7 @@
             }
           },
           "502": {
-            "description": "`WHATSAPP_GRAPH_UNAVAILABLE`: Meta did not answer. Nothing was saved. Retry.",
+            "description": "`WHATSAPP_GRAPH_UNAVAILABLE`: Meta did not answer. Retry with the same token: the number may stay reserved for a short while, during which a retry answers `409` `WHATSAPP_CONNECT_IN_PROGRESS`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14424,7 +14444,15 @@
             "format": "date-time"
           },
           "status": {
-            "$ref": "#/components/schemas/ScheduledCallbackStatus"
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "dispatching",
+              "dispatched",
+              "cancelled",
+              "failed"
+            ],
+            "description": "`dispatching` appears only on rows written by the previous platform; the list filter accepts the other four."
           },
           "reason": {
             "type": [
