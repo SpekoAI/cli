@@ -238,6 +238,15 @@ export async function runGeneratedCommand(
     };
   }
 
+  // A renamed query option (source_session_id became sourceSessionId) would
+  // otherwise be dropped silently and widen the read to the whole workspace.
+  for (const name of Object.keys(flags)) {
+    const camel = name.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+    if (camel !== name && command.queryParams.some((p) => p.name === camel)) {
+      return { exitCode: EXIT.usage, lines: [`--${name} is now --${camel}.`] };
+    }
+  }
+
   let path = command.path;
   command.pathParams.forEach((param, index) => {
     path = path.replace(`{${param.name}}`, encodeURIComponent(positionals[index] as string));

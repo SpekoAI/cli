@@ -24,7 +24,7 @@ function requiredHost(name: string, what: string): string {
   return checkedHost(value, name);
 }
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const isLoopback = (host: string) => host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
 
 /**
  * A host the CLI sends a credential to: an absolute https URL with no user
@@ -45,13 +45,14 @@ export function checkedHost(value: string, name: string): string {
     (url.protocol !== 'https:' && url.protocol !== 'http:') ||
     !url.hostname ||
     url.username !== '' ||
-    url.password !== ''
+    url.password !== '' ||
+    /[?#]/.test(value)
   ) {
     throw new UsageError(
-      `${name} must be an absolute https URL such as https://api.example.com, without user info.`,
+      `${name} must be an absolute https URL such as https://api.example.com, without user info, query or fragment.`,
     );
   }
-  if (url.protocol === 'http:' && !LOOPBACK.has(url.hostname)) {
+  if (url.protocol === 'http:' && !isLoopback(url.hostname)) {
     throw new UsageError(`${name} must use https: the CLI sends a credential to it (http only for localhost).`);
   }
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;

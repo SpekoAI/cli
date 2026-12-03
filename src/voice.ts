@@ -233,11 +233,16 @@ const VALUE_FLAGS = new Set([
 function requireFlagValues(args: readonly string[]): void {
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
-    if (!arg.startsWith('--') || arg.includes('=')) continue;
-    const name = arg.slice(2);
+    if (!arg.startsWith('--')) continue;
+    const eq = arg.indexOf('=');
+    const name = arg.slice(2, eq === -1 ? undefined : eq);
     if (!VALUE_FLAGS.has(name)) continue;
+    if (eq !== -1) {
+      if (arg.slice(eq + 1).trim() === '') throw new UsageError(`--${name} needs a value.`);
+      continue;
+    }
     const next = args[i + 1];
-    if (next === undefined || next.startsWith('--')) {
+    if (next === undefined || next.startsWith('--') || next.trim() === '') {
       throw new UsageError(`--${name} needs a value.`);
     }
   }

@@ -48,12 +48,12 @@ export function fetchOrganization(): Promise<Organization> {
   return apiFetch<Organization>('/organization');
 }
 
-async function read<T>(load: () => Promise<T>): Promise<Reading<T>> {
+async function read<T>(load: () => Promise<T>, authStatuses: readonly number[] = [401]): Promise<Reading<T>> {
   try {
     return { ok: true, value: await load() };
   } catch (error) {
     if (error instanceof ApiError) {
-      return { ok: false, status: error.status, message: error.message, kind: error.status === 401 ? 'auth' : 'other' };
+      return { ok: false, status: error.status, message: error.message, kind: authStatuses.includes(error.status) ? 'auth' : 'other' };
     }
     const kind: FailureKind =
       error instanceof NotSignedInError ? 'auth' : error instanceof UsageError ? 'usage' : 'other';
@@ -85,7 +85,9 @@ async function readRouter(fetchImpl: typeof fetch): Promise<Reading<{ models: nu
 
 export async function runChecks(fetchImpl: typeof fetch = fetch): Promise<Findings> {
   const [organization, balance, router] = await Promise.all([
-    read(fetchOrganization),
+    // A 403 on the organization is a sign-in that lost the workspace: exit 3,
+    // as every other command does. A 403 on the balance stays informational.
+    read(fetchOrganization, [401, 403]),
     read(() => apiFetch<Balance>('/credits/balance')),
     readRouter(fetchImpl),
   ]);

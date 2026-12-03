@@ -2937,11 +2937,41 @@
         ],
         "responses": {
           "200": {
-            "description": "Finalization result",
+            "description": "The report, once written",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FinalizeCallReportResponse"
+                  "$ref": "#/components/schemas/CallReport"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Not written yet: when the report is due",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "session_id",
+                    "status",
+                    "available_at"
+                  ],
+                  "properties": {
+                    "session_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending"
+                      ]
+                    },
+                    "available_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
                 }
               }
             }
@@ -3030,7 +3060,7 @@
         }
       }
     },
-    "/v1/calls/{id}/end": {
+    "/v1/calls/{sessionId}/end": {
       "post": {
         "summary": "End a live session now (takes the session id, not the call id)",
         "description": "Kill switch for any live session — browser/WebRTC sessions included. Takes the session id (`sessionId` of a phone session); a telephony call id answers 404 and the call keeps running. Deletes the room, which drops every participant; the normal close and metering flow runs via the room webhooks. Idempotent: ending an already-ended session returns `status: \"already_ended\"`. Use this from your backend to stop billing for a session your client can no longer reach.",
@@ -3040,7 +3070,13 @@
         ],
         "parameters": [
           {
-            "$ref": "#/components/parameters/Id"
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "The voice session id (not the telephony call id, which answers 404).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4641,7 +4677,7 @@
     "/v1/whatsapp/connections": {
       "post": {
         "summary": "Connect a WhatsApp number through your own Meta app",
-        "description": "Reads the number from Meta with `accessToken`, then stores the token and `appSecret` encrypted and connects the number. Neither secret is ever returned. Set the returned `webhookUrl` and `verifyToken` on your Meta app's WhatsApp webhook, subscribed to the `calls` field. Calls reach the agent only once calling is enabled for the number in WhatsApp Manager. Inbound calls only. Retrying with the same phone number ID, access token, and app secret is safe: it answers `200` with the existing connection.",
+        "description": "Reads the number from Meta with `accessToken`, then stores the token encrypted and connects the number. The token is never returned. Calls reach the agent only once calling is enabled for the number in WhatsApp Manager. Inbound calls only. Retrying with the same phone number ID and access token is safe: it answers `200` with the existing connection.",
         "operationId": "createWhatsAppConnection",
         "tags": [
           "WhatsApp"
@@ -4658,7 +4694,7 @@
         },
         "responses": {
           "200": {
-            "description": "Already connected: a retry with the same phone number ID, access token, and app secret as this workspace's live connection answers with that connection, unchanged.",
+            "description": "Already connected: a retry with the same phone number ID and access token as this workspace's live connection answers with that connection, unchanged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9117,24 +9153,11 @@
         "type": "object",
         "required": [
           "id",
-          "webhookUrl",
-          "verifyToken",
           "number"
         ],
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Connection id. Disconnect with it."
-          },
-          "webhookUrl": {
-            "type": "string",
-            "format": "uri",
-            "description": "Callback URL for your Meta app's WhatsApp webhook."
-          },
-          "verifyToken": {
-            "type": "string",
-            "description": "Verify token for your Meta app's WhatsApp webhook."
+            "type": "string"
           },
           "number": {
             "$ref": "#/components/schemas/WhatsAppNumber"
@@ -14192,59 +14215,6 @@
           }
         }
       },
-      "FinalizeCallReportRequest": {
-        "type": "object",
-        "properties": {
-          "forceAnalysis": {
-            "type": "boolean"
-          },
-          "retryWebhook": {
-            "type": "boolean"
-          }
-        }
-      },
-      "FinalizeCallReportResponse": {
-        "type": "object",
-        "required": [
-          "session_id",
-          "summary",
-          "outcome",
-          "cost_micro_usd",
-          "webhook",
-          "webhook_deliveries"
-        ],
-        "properties": {
-          "session_id": {
-            "type": "string"
-          },
-          "summary": {
-            "type": "string"
-          },
-          "outcome": {
-            "type": "string"
-          },
-          "contact": {
-            "type": ["string", "null"],
-            "enum": ["connected", "no_answer", "not_connected", "no_response", null],
-            "description": "Whether anybody reached anybody on the call, from what was recorded on the line (the session's status and end reason, the carrier's answer, who spoke), never from the analysis: `connected` (the caller said something, or a voicemail or unavailable mailbox answered), `no_answer` (the line rang and nobody picked up), `not_connected` (the dial was refused, or nobody said a word), `no_response` (the agent spoke and nobody replied). `null` while the call is open and on reports finalized before this field existed. `outcome` is unchanged: on a call with no conversation it can still read `completed`, so read `contact` to tell those calls apart."
-          },
-          "cost_micro_usd": {
-            "type": "string"
-          },
-          "webhook": {
-            "$ref": "#/components/schemas/JsonObject",
-            "deprecated": true,
-            "description": "Deprecated aggregate. Use webhook_deliveries."
-          },
-          "webhook_deliveries": {
-            "type": "array",
-            "description": "Canonical per-endpoint delivery results. The singular webhook field is a deprecated aggregate.",
-            "items": {
-              "$ref": "#/components/schemas/CallReportWebhookDelivery"
-            }
-          }
-        }
-      },
       "BlindTransferRequest": {
         "type": "object",
         "required": [
@@ -14367,46 +14337,55 @@
         "type": "object",
         "required": [
           "id",
-          "organization_id",
-          "to_number",
-          "scheduled_at",
+          "sourceSessionId",
+          "createdSessionId",
+          "agentId",
+          "to",
+          "from",
+          "scheduledAt",
           "status",
-          "pipeline_config",
-          "metadata",
-          "created_at",
-          "updated_at"
+          "reason",
+          "instructions",
+          "summary",
+          "failureCause",
+          "attemptedAt",
+          "dispatchedAt",
+          "cancelledAt",
+          "createdAt",
+          "updatedAt"
         ],
         "properties": {
           "id": {
             "type": "string"
           },
-          "organization_id": {
+          "sourceSessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdSessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
             "type": "string"
           },
-          "source_session_id": {
-            "type": "string",
-            "nullable": true
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "created_session_id": {
-            "type": "string",
-            "nullable": true
-          },
-          "agent_id": {
-            "type": "string",
-            "nullable": true
-          },
-          "phone_number_id": {
-            "type": "string",
-            "nullable": true
-          },
-          "to_number": {
-            "$ref": "#/components/schemas/E164"
-          },
-          "from_number": {
-            "type": "string",
-            "nullable": true
-          },
-          "scheduled_at": {
+          "scheduledAt": {
             "type": "string",
             "format": "date-time"
           },
@@ -14414,49 +14393,52 @@
             "$ref": "#/components/schemas/ScheduledCallbackStatus"
           },
           "reason": {
-            "type": "string",
-            "nullable": true
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "instructions": {
-            "type": "string",
-            "nullable": true
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "summary": {
-            "type": "string",
-            "nullable": true
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "pipeline_config": {
-            "$ref": "#/components/schemas/JsonObject"
+          "failureCause": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "metadata": {
-            "$ref": "#/components/schemas/JsonObject"
+          "attemptedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "failure_cause": {
-            "type": "string",
-            "nullable": true
+          "dispatchedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "attempted_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
+          "cancelledAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "dispatched_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
+          "createdAt": {
+            "type": "string"
           },
-          "cancelled_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
+          "updatedAt": {
+            "type": "string"
           }
         }
       },

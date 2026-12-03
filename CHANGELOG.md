@@ -3,7 +3,7 @@
 ## 1.0.0
 
 For the new Speko platform. Published under the npm dist-tag `next` until the
-platform swap. See [MIGRATION.md](MIGRATION.md).
+platform swap. See [MIGRATION.md](https://github.com/SpekoAI/cli/blob/next/MIGRATION.md).
 
 - `SPEKO_API_URL` is required: there is no default host. Login stores it.
 - New `speko-cli voice transcribe|synthesize|complete` call the router

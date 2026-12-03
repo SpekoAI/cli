@@ -221,7 +221,8 @@ async function call(out: Output, args: readonly string[]): Promise<ExitCode> {
     out.text('');
     out.text(`  speko-cli logs ${session.sessionId} --follow`);
     // The cell's end route takes the session id; the call id answers 404 there.
-    out.text(`  speko-cli telephony end-call ${session.sessionId}   (stop it: the session id, not the call id)`);
+    out.text('  To stop it (the session id, not the call id):');
+    out.text(`  speko-cli telephony end-call ${session.sessionId}`);
     out.json(session);
     return EXIT.ok;
   }
@@ -509,6 +510,8 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
         // Only a 401 is evidence the credential is dead. Offline is not, and
         // discarding a good credential over a network blip would be worse.
         if (error instanceof ApiError && error.status === 401) return false;
+        // A stored host the CLI refuses is a configuration error, not a session.
+        if (error instanceof UsageError) throw error;
         return true;
       },
     );
@@ -594,7 +597,8 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
 async function pollPending(pending: ReturnType<typeof readPending>) {
   if (!pending) throw new LoginError('No sign-in is in progress.');
   const { pollForToken, pendingHost } = await import('./device-login.js');
-  return pollForToken(
+  const { clearPending, writeCredentials } = await import('./credentials.js');
+  const outcome = await pollForToken(
     {
       device_code: pending.deviceCode,
       user_code: pending.userCode,
@@ -604,6 +608,9 @@ async function pollPending(pending: ReturnType<typeof readPending>) {
     },
     { apiBase: pendingHost(pending) },
   );
+  if (outcome.kind === 'approved') writeCredentials(outcome.credentials);
+  clearPending();
+  return outcome;
 }
 
 function reportLogin(out: Output, outcome: Awaited<ReturnType<typeof runLogin>>): ExitCode {

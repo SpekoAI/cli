@@ -64,8 +64,8 @@ sign-in (`GET /v1/organization`), the credit balance (`GET /v1/credits/balance`)
 and, when `SPEKO_ROUTER_URL` and `SPEKO_API_KEY` are set, that the router
 accepts the key (`GET /v1/models`).
 
-Errors print to stderr as a message, the error `code` and a `hint` where the
-server sent one; branch on the exit code. The API host's error body is
+Errors print to stderr as a message and a `hint` where the server sent one
+(router errors also show their `code`); branch on the exit code. The API host's error body is
 `{ error, code, ... }`; the router's is `{ error: { code, message, hint,
 retryable, request_id } }`.
 
@@ -102,7 +102,7 @@ speko-cli benchmarks lookup-benchmarks --data '{"language":"nb","modalities":["s
 ```
 
 The measured rankings per stage and language, from `POST /v1/benchmarks`.
-`bench` was removed in 1.0; see [MIGRATION.md](MIGRATION.md).
+`bench` was removed in 1.0; see [MIGRATION.md](https://github.com/SpekoAI/cli/blob/next/MIGRATION.md).
 
 ## Speech and LLM calls
 

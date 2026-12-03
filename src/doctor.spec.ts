@@ -104,3 +104,19 @@ describe('doctorExitCode', () => {
     expect(doctorExitCode(healthy, buildChecks(healthy))).toBe(0);
   });
 });
+
+describe('doctor 403', () => {
+  it('exits 3 when the organization answers 403, and keeps a balance 403 informational', async () => {
+    const { doctorExitCode } = await import('./doctor.js');
+    apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/organization') throw new ApiError(403, 'Forbidden');
+      return { balanceUsd: 3, currency: 'USD' };
+    });
+    vi.stubEnv('SPEKO_API_KEY', '');
+    const lost = await runChecks(vi.fn() as unknown as typeof fetch);
+    expect(doctorExitCode(lost, buildChecks(lost))).toBe(3);
+
+    const billing: Findings = { ...healthy, balance: { ok: false, status: 403, message: 'Forbidden', kind: 'other' } };
+    expect(doctorExitCode(billing, buildChecks(billing))).toBe(0);
+  });
+});

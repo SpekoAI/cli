@@ -184,3 +184,18 @@ describe('review round 1', () => {
     }
   });
 });
+
+describe('review round 2', () => {
+  it('refuses an explicitly empty value flag', async () => {
+    const { voice } = await import('./voice.js');
+    const out = { text: () => undefined, json: () => undefined } as never;
+    await expect(voice(out, ['voice', 'complete', '--prompt', 'Hi', '--provider='])).rejects.toThrow(UsageError);
+  });
+
+  it('allows the IPv4 loopback range over http and refuses a query or fragment', async () => {
+    const { checkedHost } = await import('./constants.js');
+    expect(checkedHost('http://127.0.0.2:3100', 'X')).toBe('http://127.0.0.2:3100');
+    expect(() => checkedHost('https://api.test/?token=x', 'X')).toThrow(UsageError);
+    expect(() => checkedHost('https://api.test/#x', 'X')).toThrow(UsageError);
+  });
+});

@@ -115,3 +115,19 @@ describe('non-JSON responses', () => {
     expect(result.data).toEqual({ agents: [] });
   });
 });
+
+describe('renamed query options', () => {
+  it('refuses the old callback filter spelling instead of listing every callback', async () => {
+    const result = await runGeneratedCommand(commandNamed('list-scheduled-callbacks'), [
+      '--source_session_id',
+      '00000000-0000-4000-8000-000000000000',
+    ]);
+    expect(result.exitCode).toBe(2);
+    expect(result.lines.join('\n')).toContain('--sourceSessionId');
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+
+  it('names the session id in end-call usage', () => {
+    expect(commandNamed('end-call').pathParams.map((p) => p.name)).toEqual(['sessionId']);
+  });
+});
