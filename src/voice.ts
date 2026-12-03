@@ -64,7 +64,7 @@ async function routerError(response: Response): Promise<ApiError> {
 
 async function post(
   path: string,
-  body: BodyInit,
+  body: string | FormData,
   headers: Record<string, string>,
   fetchImpl: typeof fetch,
 ): Promise<Response> {
