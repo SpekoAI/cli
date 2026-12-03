@@ -4,7 +4,16 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api-client.js';
 import { UsageError } from './constants.js';
-import { complete, isRouterVoiceCommand, synthesize, transcribe } from './voice.js';
+import { complete, isRouterVoiceCommand, routing, synthesize, transcribe } from './voice.js';
+
+describe('routing', () => {
+  it('sends the mode the router requires', () => {
+    expect(routing({})).toBeUndefined();
+    expect(routing({ provider: 'deepgram' })).toEqual({ mode: 'auto', allow_providers: ['deepgram'] });
+    expect(routing({ provider: 'deepgram', model: 'nova-3' })).toEqual({ mode: 'explicit', provider: 'deepgram', model: 'nova-3' });
+    expect(routing({ model: 'openai/gpt-5.2' })).toEqual({ mode: 'explicit', model: 'openai/gpt-5.2' });
+  });
+});
 
 const dir = mkdtempSync(join(tmpdir(), 'speko-voice-'));
 const wav = () => {
@@ -51,7 +60,7 @@ describe('transcribe', () => {
     const form = init.body as FormData;
     expect([...form.keys()]).toEqual(['request', 'audio']);
     expect(JSON.parse(await (form.get('request') as Blob).text())).toEqual({
-      routing: { provider: 'deepgram' },
+      routing: { mode: 'auto', allow_providers: ['deepgram'] },
       language: 'en',
     });
   });

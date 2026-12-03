@@ -44,12 +44,17 @@ export function isWav(audio: Uint8Array): boolean {
   return tag(0) === 'RIFF' && tag(8) === 'WAVE';
 }
 
-/** `--provider` and `--model` pin the route; neither means the router picks. */
-function routing(flags: Record<string, string>): Record<string, string> | undefined {
-  const pin: Record<string, string> = {};
-  if (flags['provider']) pin['provider'] = flags['provider'];
-  if (flags['model']) pin['model'] = flags['model'];
-  return Object.keys(pin).length > 0 ? pin : undefined;
+/**
+ * The router's `routing` union. `--model` routes explicitly (with
+ * `--provider`, or as `provider/model`); `--provider` alone keeps auto routing
+ * among that provider's models; neither means the router picks.
+ */
+export function routing(flags: Record<string, string>): Record<string, unknown> | undefined {
+  const provider = flags['provider'];
+  const model = flags['model'];
+  if (model) return { mode: 'explicit', ...(provider ? { provider } : {}), model };
+  if (provider) return { mode: 'auto', allow_providers: [provider] };
+  return undefined;
 }
 
 /** The router's error body is `{ error: { code, message, hint } }`. */
@@ -207,6 +212,8 @@ export const VOICE_HELP: readonly string[] = [
   '',
   '  All three call the router: set SPEKO_ROUTER_URL, and SPEKO_API_KEY to an',
   '  API key (sk_speko_…). The CLI login session is not accepted there.',
+  '  --model routes to that model (with --provider, or as provider/model);',
+  '  --provider alone lets the router pick among that provider\'s models.',
   '  --json prints the full router response.',
 ];
 
