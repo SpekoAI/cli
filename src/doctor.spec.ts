@@ -83,7 +83,7 @@ describe('runChecks', () => {
     const findings = await runChecks(fetchImpl as unknown as typeof fetch);
 
     expect(findings.router).toBeNull();
-    expect(findings.organization).toEqual({ ok: false, status: 401, message: 'Unauthorized' });
+    expect(findings.organization).toEqual({ ok: false, status: 401, message: 'Unauthorized', kind: 'auth' });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
