@@ -52,7 +52,14 @@ export function isWav(audio: Uint8Array): boolean {
 export function routing(flags: Record<string, string>): Record<string, unknown> | undefined {
   const provider = flags['provider'];
   const model = flags['model'];
-  if (model) return { mode: 'explicit', ...(provider ? { provider } : {}), model };
+  if (model) {
+    // The router needs a provider: --provider, or the provider/model form.
+    const slash = model.indexOf('/');
+    if (!provider && (slash <= 0 || slash === model.length - 1)) {
+      throw new UsageError('--model needs --provider, or the provider/model form (e.g. openai/gpt-5.2).');
+    }
+    return { mode: 'explicit', ...(provider ? { provider } : {}), model };
+  }
   if (provider) return { mode: 'auto', allow_providers: [provider] };
   return undefined;
 }

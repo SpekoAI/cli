@@ -13,6 +13,11 @@ describe('routing', () => {
     expect(routing({ provider: 'deepgram', model: 'nova-3' })).toEqual({ mode: 'explicit', provider: 'deepgram', model: 'nova-3' });
     expect(routing({ model: 'openai/gpt-5.2' })).toEqual({ mode: 'explicit', model: 'openai/gpt-5.2' });
   });
+
+  it('refuses a bare --model without a provider', () => {
+    expect(() => routing({ model: 'gpt-5.2' })).toThrow(UsageError);
+    expect(() => routing({ model: 'openai/' })).toThrow(UsageError);
+  });
 });
 
 const dir = mkdtempSync(join(tmpdir(), 'speko-voice-'));
