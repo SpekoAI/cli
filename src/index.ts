@@ -569,8 +569,19 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
       const polled = await pollPending(pending);
       return reportLogin(out, polled);
     }
-    // Expired: fall through and start a fresh grant.
-    clearPending();
+    // Expired. Another terminal may have started a newer grant meanwhile:
+    // point at it rather than replacing it with a third.
+    const newer = readPending();
+    if (newer && newer.deviceCode !== pending.deviceCode) {
+      out.text('');
+      out.text(`  A newer sign-in is waiting for approval. Open  ${newer.verificationUri}`);
+      out.text(`  Enter code ${newer.userCode}`);
+      out.text('');
+      out.text('  Run `speko-cli login` again once it has been approved.');
+      out.json({ status: 'pending', verification_uri: newer.verificationUri, user_code: newer.userCode });
+      return EXIT.ok;
+    }
+    if (newer) clearPending();
   }
 
   if (!blocking) {
