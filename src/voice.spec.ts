@@ -161,3 +161,26 @@ describe('complete', () => {
     await expect(failure).rejects.toMatchObject({ status: 402, hint: 'Top up', message: 'Out of credit [INSUFFICIENT_CREDITS]' });
   });
 });
+
+describe('review round 1', () => {
+  it('refuses a value flag given without a value, before any request', async () => {
+    const { voice } = await import('./voice.js');
+    const out = { text: () => undefined, json: () => undefined } as never;
+    await expect(voice(out, ['voice', 'complete', '--prompt'])).rejects.toThrow(UsageError);
+    await expect(voice(out, ['voice', 'synthesize', '--text', 'Hi', '--output'])).rejects.toThrow(UsageError);
+  });
+
+  it('accepts only https hosts without user info (http for localhost)', async () => {
+    const { checkedHost } = await import('./constants.js');
+    expect(checkedHost('https://api.test/', 'X')).toBe('https://api.test');
+    expect(checkedHost('http://localhost:3100', 'X')).toBe('http://localhost:3100');
+    for (const bad of ['http://api.test', 'https://user:pw@api.test', 'api.test', 'https:api.test']) {
+      expect(() => checkedHost(bad, 'X')).toThrow(UsageError);
+    }
+    try {
+      checkedHost('https://user:secret@api.test', 'SPEKO_API_URL');
+    } catch (error) {
+      expect(String(error)).not.toContain('secret');
+    }
+  });
+});

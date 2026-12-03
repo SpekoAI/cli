@@ -87,3 +87,20 @@ describe('runChecks', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+describe('doctorExitCode', () => {
+  it('exits 3 when not signed in and 2 for a configuration problem', async () => {
+    const { doctorExitCode } = await import('./doctor.js');
+    const notSignedIn: Findings = {
+      ...healthy,
+      organization: { ok: false, status: 401, message: 'no', kind: 'auth' },
+    };
+    expect(doctorExitCode(notSignedIn, buildChecks(notSignedIn))).toBe(3);
+    const badHost: Findings = {
+      ...healthy,
+      router: { ok: false, status: null, message: 'bad host', kind: 'usage' },
+    };
+    expect(doctorExitCode(badHost, buildChecks(badHost))).toBe(2);
+    expect(doctorExitCode(healthy, buildChecks(healthy))).toBe(0);
+  });
+});

@@ -4,18 +4,19 @@
 published under the npm dist-tag `next`:
 
 ```bash
+export SPEKO_API_URL='https://api.example.com'   # your Speko API host
 npx @spekoai/cli@next login
 ```
 
 ## Hosts
 
 There is no default host. Set the API host before `login`; the credential
-stores it, so later commands use the same host.
+stores it, so later commands use the same host, and a sign-in started with
+`--no-wait` finishes against the host that started it. Hosts must be `https`
+URLs without user info (`http` only for localhost).
 
-```bash
-export SPEKO_API_URL=https://<api host>
-speko-cli login
-```
+`login` needs an API host that has the `speko-cli` sign-in client; commands
+that use an API key (`voice`, `SPEKO_API_KEY`) work without it.
 
 A credential from 0.x was minted by the old platform. Run `speko-cli logout`,
 then `speko-cli login` again.
@@ -34,11 +35,16 @@ which accepts only API keys (`sk_speko_…`), not the CLI's login session.
 All three need:
 
 ```bash
-export SPEKO_ROUTER_URL=https://<router host>
+export SPEKO_ROUTER_URL='https://router.example.com'   # your Speko router host
 export SPEKO_API_KEY=sk_speko_...
 ```
 
-`--provider` and `--model` pin the route; without them the router picks.
+`--model provider/model`, or `--model m --provider p`, pins the route; a bare
+`--model` without a provider is refused before the request. `--provider` alone
+keeps auto routing among that provider's models. Without either the router
+picks. `voice transcribe` takes no transcription options (keywords,
+diarization, ...): the router refuses them on batch transcription today. A
+value flag given without a value (`--prompt` at the end) exits 2.
 
 ## `call` and `logs`
 
@@ -49,6 +55,12 @@ export SPEKO_API_KEY=sk_speko_...
 - The call status is `active` or `ended`; how it went is on the caller's leg
   (`legs[].status`, `endReason`, `answeredAt`). `call` exits 1 when nobody
   answered (it used to exit 1 on status `failed`).
+- To stop a live call, pass the session id: `speko-cli telephony end-call <sessionId>`.
+  The call id answers 404 there and the call keeps running. `call --no-wait`
+  prints the command.
+- `call` reads the report once: a report that is not ready yet (or not
+  readable) shows as `report: null`; read it later with
+  `speko-cli telephony get-call-report <sessionId or callId>`.
 - `logs <id>` takes the session id or the call id. Each event is
   `{ legId, source, type, occurredAt, applied }`; the old `event_type`,
   `failure_cause` and `sip_status` fields are gone.

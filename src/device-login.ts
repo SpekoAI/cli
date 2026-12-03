@@ -1,4 +1,4 @@
-import { apiUrl, AUTH_BASE_PATH } from './constants.js';
+import { apiUrl, AUTH_BASE_PATH, checkedHost } from './constants.js';
 import {
   clearPending,
   deviceLabel,
@@ -70,8 +70,13 @@ export class LoginError extends Error {
   }
 }
 
-function authUrl(path: string): string {
-  return `${apiUrl()}${AUTH_BASE_PATH}${path}`;
+function authUrl(path: string, base: string = apiUrl()): string {
+  return `${base}${AUTH_BASE_PATH}${path}`;
+}
+
+/** The host a pending grant was issued by: a grant is not portable across hosts. */
+export function pendingHost(pending: { readonly apiUrl: string }): string {
+  return pending.apiUrl ? checkedHost(pending.apiUrl, 'The API host of the pending sign-in') : apiUrl();
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -164,9 +169,12 @@ export async function pollForToken(
     readonly wait?: (ms: number) => Promise<void>;
     /** Called before each wait, so a terminal can show a countdown. */
     readonly onTick?: (secondsRemaining: number) => void;
+    /** The host that issued the code; defaults to SPEKO_API_URL. */
+    readonly apiBase?: string;
   } = {},
 ): Promise<PollOutcome> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const base = options.apiBase ?? apiUrl();
   const now = options.now ?? Date.now;
   const wait = options.wait ?? sleep;
 
@@ -177,7 +185,7 @@ export async function pollForToken(
     options.onTick?.(Math.max(0, Math.round((deadline - now()) / 1000)));
     await wait(intervalSeconds * 1000);
 
-    const response = await fetchImpl(authUrl('/device/token'), {
+    const response = await fetchImpl(authUrl('/device/token', base), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -206,7 +214,7 @@ export async function pollForToken(
       const credentials: StoredCredentials = {
         accessToken: token.access_token,
         expiresAt,
-        apiUrl: apiUrl(),
+        apiUrl: base,
         clientId: CLI_CLIENT_ID,
         scope: token.scope ?? CLI_SCOPE,
       };
@@ -278,7 +286,8 @@ export async function resumeLogin(
     return { kind: 'expired' };
   }
 
-  const response = await fetchImpl(authUrl('/device/token'), {
+  const base = pendingHost(pending);
+  const response = await fetchImpl(authUrl('/device/token', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'User-Agent': userAgent(CLI_VERSION) },
     body: JSON.stringify({
@@ -301,7 +310,7 @@ export async function resumeLogin(
       expiresAt: new Date(
         Date.now() + (typeof token.expires_in === 'number' ? token.expires_in : 0) * 1000,
       ).toISOString(),
-      apiUrl: pending.apiUrl || apiUrl(),
+      apiUrl: base,
       clientId: CLI_CLIENT_ID,
       scope: token.scope ?? CLI_SCOPE,
     };

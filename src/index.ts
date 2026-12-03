@@ -16,7 +16,7 @@ import {
   transcriptTurns,
   waitForCall,
 } from './call.js';
-import { apiUrl, EXIT, type ExitCode, UsageError } from './constants.js';
+import { apiUrl, checkedHost, EXIT, type ExitCode, UsageError } from './constants.js';
 import {
   clearCredentials,
   clearPending,
@@ -27,7 +27,7 @@ import {
   readPending,
 } from './credentials.js';
 import { LoginError, resumeLogin, runLogin, startLogin } from './device-login.js';
-import { buildChecks, fetchOrganization, formatChecks, hasBlockingProblem, runChecks } from './doctor.js';
+import { buildChecks, doctorExitCode, fetchOrganization, formatChecks, runChecks } from './doctor.js';
 import {
   evalTrends,
   formatFailures,
@@ -220,6 +220,8 @@ async function call(out: Output, args: readonly string[]): Promise<ExitCode> {
   if (flags['no-wait'] !== undefined) {
     out.text('');
     out.text(`  speko-cli logs ${session.sessionId} --follow`);
+    // The cell's end route takes the session id; the call id answers 404 there.
+    out.text(`  speko-cli telephony end-call ${session.sessionId}   (stop it: the session id, not the call id)`);
     out.json(session);
     return EXIT.ok;
   }
@@ -471,7 +473,7 @@ async function doctor(out: Output): Promise<ExitCode> {
 
   // Exit non-zero when something will actually stop a call working, so this is
   // usable as a precondition in a script rather than only read by a human.
-  return hasBlockingProblem(checks) ? EXIT.runtime : EXIT.ok;
+  return doctorExitCode(findings, checks);
 }
 
 /**
@@ -591,14 +593,17 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
 /** Waits on an already-started grant, reusing the shared poller. */
 async function pollPending(pending: ReturnType<typeof readPending>) {
   if (!pending) throw new LoginError('No sign-in is in progress.');
-  const { pollForToken } = await import('./device-login.js');
-  return pollForToken({
-    device_code: pending.deviceCode,
-    user_code: pending.userCode,
-    verification_uri: pending.verificationUri,
-    expires_in: Math.max(1, Math.round((Date.parse(pending.expiresAt) - Date.now()) / 1000)),
-    interval: pending.intervalSeconds,
-  });
+  const { pollForToken, pendingHost } = await import('./device-login.js');
+  return pollForToken(
+    {
+      device_code: pending.deviceCode,
+      user_code: pending.userCode,
+      verification_uri: pending.verificationUri,
+      expires_in: Math.max(1, Math.round((Date.parse(pending.expiresAt) - Date.now()) / 1000)),
+      interval: pending.intervalSeconds,
+    },
+    { apiBase: pendingHost(pending) },
+  );
 }
 
 function reportLogin(out: Output, outcome: Awaited<ReturnType<typeof runLogin>>): ExitCode {
@@ -689,7 +694,7 @@ async function whoami(out: Output): Promise<ExitCode> {
     return EXIT.auth;
   }
 
-  const api = credentials.apiUrl || apiUrl();
+  const api = credentials.apiUrl ? checkedHost(credentials.apiUrl, 'The stored API host') : apiUrl();
   if (identity) out.text(`Org      ${identity.name} (${identity.id})`);
   out.text(`Device   ${deviceLabel()}`);
   out.text(`API      ${api}`);

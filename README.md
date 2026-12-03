@@ -4,8 +4,13 @@ The Speko command-line interface. Sign in, then build and operate voice agents
 from the terminal — no dashboard round-trip.
 
 ```bash
-npx @spekoai/cli login
+# 1.0 is published under the next dist-tag until the platform swap
+export SPEKO_API_URL='https://api.example.com'   # your Speko API host
+npx @spekoai/cli@next login
 ```
+
+`login` needs a Speko API host that has the `speko-cli` sign-in client;
+commands that use an API key (`voice`, `SPEKO_API_KEY`) work without it.
 
 ## Commands
 
@@ -59,8 +64,13 @@ sign-in (`GET /v1/organization`), the credit balance (`GET /v1/credits/balance`)
 and, when `SPEKO_ROUTER_URL` and `SPEKO_API_KEY` are set, that the router
 accepts the key (`GET /v1/models`).
 
-Every error body carries `code`, `retryable` and `docs_url`, plus a `hint`
-where one has been written. `retryable` is the field to branch on.
+Errors print to stderr as a message, the error `code` and a `hint` where the
+server sent one; branch on the exit code. The API host's error body is
+`{ error, code, ... }`; the router's is `{ error: { code, message, hint,
+retryable, request_id } }`.
+
+`doctor` exits 2 for a configuration problem (a missing or invalid host) and 3
+when this device is not signed in, like the other commands.
 
 ## Proving a change did not break the agent
 
@@ -97,7 +107,7 @@ The measured rankings per stage and language, from `POST /v1/benchmarks`.
 ## Speech and LLM calls
 
 ```bash
-export SPEKO_ROUTER_URL=https://<router host>
+export SPEKO_ROUTER_URL='https://router.example.com'   # your Speko router host
 export SPEKO_API_KEY=sk_speko_...
 speko-cli voice transcribe clip.wav --language en
 speko-cli voice synthesize --text "Hello" --output hello.pcm

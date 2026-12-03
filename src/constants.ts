@@ -19,9 +19,42 @@ export function routerUrl(): string {
 function requiredHost(name: string, what: string): string {
   const value = process.env[name]?.trim();
   if (!value) {
-    throw new UsageError(`${name} is not set. Set it to ${what}, e.g. ${name}=https://<host>.`);
+    throw new UsageError(`${name} is not set. Set it to ${what}, e.g. ${name}='https://api.example.com'.`);
   }
-  return value.replace(/\/+$/, '');
+  return checkedHost(value, name);
+}
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * A host the CLI sends a credential to: an absolute https URL with no user
+ * info (plain http only for loopback development). Returns origin and path
+ * without a trailing slash. The error names the setting, never its value, so
+ * a mistyped secret in it is not echoed.
+ */
+export function checkedHost(value: string, name: string): string {
+  let url: URL | undefined;
+  try {
+    url = new URL(value);
+  } catch {
+    url = undefined;
+  }
+  if (
+    !url ||
+    !/^https?:\/\/[^/?#\\]/i.test(value) ||
+    (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    !url.hostname ||
+    url.username !== '' ||
+    url.password !== ''
+  ) {
+    throw new UsageError(
+      `${name} must be an absolute https URL such as https://api.example.com, without user info.`,
+    );
+  }
+  if (url.protocol === 'http:' && !LOOPBACK.has(url.hostname)) {
+    throw new UsageError(`${name} must use https: the CLI sends a credential to it (http only for localhost).`);
+  }
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
 /**

@@ -34,7 +34,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 // SpekoAI/platform 2b628e52db38715df6ca0480e0e213ea00ff8020, the spec this
 // table was last generated from. The new platform emits no OpenAPI document
 // yet; every operation kept here was checked against its routes at
-// SpekoAI/platform-next 241c1940. Replace this file when it does.
+// SpekoAI/platform-next 241c1940, and three were edited to the cell: the
+// callbacks list takes sourceSessionId, report finalize takes no body, and a
+// WhatsApp connection takes no appSecret. Replace this file when it does.
 const SPEC_PATH = join(here, '../spec/openapi.json');
 const OUT_PATH = join(here, '../src/generated/commands.ts');
 

@@ -49,8 +49,9 @@ speko-cli whoami          # exits 3 when this machine is not signed in
 speko-cli login           # prints a URL and code for a human to approve
 \`\`\`
 
-\`speko-cli login\` needs a person in a browser. If \`whoami\` exits 3, ask the user
-to run \`speko-cli login\` rather than trying to authenticate another way.
+\`speko-cli login\` needs a person in a browser, and \`SPEKO_API_URL\` set to the
+Speko API host first. If \`whoami\` exits 3, ask the user to run \`speko-cli login\`
+rather than trying to authenticate another way.
 
 ## Commands
 

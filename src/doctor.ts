@@ -1,5 +1,5 @@
-import { ApiError, apiFetch } from './api-client.js';
-import { routerUrl } from './constants.js';
+import { ApiError, apiFetch, NotSignedInError } from './api-client.js';
+import { EXIT, type ExitCode, routerUrl, UsageError } from './constants.js';
 import { userAgent } from './credentials.js';
 import { CLI_VERSION } from './version.js';
 
@@ -25,9 +25,17 @@ export interface Balance {
   readonly currency: string;
 }
 
+/** Why a reading failed, so doctor exits with the CLI's code for it. */
+export type FailureKind = 'auth' | 'usage' | 'other';
+
 export type Reading<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly status: number | null; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly status: number | null;
+      readonly message: string;
+      readonly kind?: FailureKind;
+    };
 
 export interface Findings {
   readonly organization: Reading<Organization>;
@@ -44,8 +52,12 @@ async function read<T>(load: () => Promise<T>): Promise<Reading<T>> {
   try {
     return { ok: true, value: await load() };
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, status: error.status, message: error.message };
-    return { ok: false, status: null, message: error instanceof Error ? error.message : String(error) };
+    if (error instanceof ApiError) {
+      return { ok: false, status: error.status, message: error.message, kind: error.status === 401 ? 'auth' : 'other' };
+    }
+    const kind: FailureKind =
+      error instanceof NotSignedInError ? 'auth' : error instanceof UsageError ? 'usage' : 'other';
+    return { ok: false, status: null, message: error instanceof Error ? error.message : String(error), kind };
   }
 }
 
@@ -151,6 +163,20 @@ export function formatChecks(checks: readonly Check[]): string[] {
 }
 
 /** Non-zero when something found will stop a call from working. */
+/**
+ * The exit code for the findings: a configuration problem exits 2 and a
+ * missing or rejected sign-in exits 3, as the rest of the CLI does; any other
+ * blocking problem exits 1.
+ */
+export function doctorExitCode(findings: Findings, checks: readonly Check[]): ExitCode {
+  const failures = [findings.organization, findings.balance, findings.router].filter(
+    (reading): reading is Extract<Reading<unknown>, { ok: false }> => reading !== null && !reading.ok,
+  );
+  if (failures.some((f) => f.kind === 'usage')) return EXIT.usage;
+  if (failures.some((f) => f.kind === 'auth')) return EXIT.auth;
+  return hasBlockingProblem(checks) ? EXIT.runtime : EXIT.ok;
+}
+
 export function hasBlockingProblem(checks: readonly Check[]): boolean {
   return checks.some((c) => c.state === 'warn');
 }

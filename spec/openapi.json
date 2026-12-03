@@ -2925,7 +2925,7 @@
     "/v1/calls/{id}/report/finalize": {
       "post": {
         "summary": "Finalize call report",
-        "description": "Runs or re-runs analysis for a call and optionally retries post-call webhook delivery.",
+        "description": "Returns the call's report if it exists, or a pending marker with when the post-call job is due. Takes no body and does not start or hurry the job.",
         "operationId": "finalizeCallReport",
         "tags": [
           "Telephony"
@@ -2935,16 +2935,6 @@
             "$ref": "#/components/parameters/Id"
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FinalizeCallReportRequest"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Finalization result",
@@ -3042,8 +3032,8 @@
     },
     "/v1/calls/{id}/end": {
       "post": {
-        "summary": "End a live session now",
-        "description": "Kill switch for any live session — browser/WebRTC sessions included (`calls` routes accept any session id). Deletes the room, which drops every participant; the normal close and metering flow runs via the room webhooks. Idempotent: ending an already-ended session returns `status: \"already_ended\"`. Use this from your backend to stop billing for a session your client can no longer reach.",
+        "summary": "End a live session now (takes the session id, not the call id)",
+        "description": "Kill switch for any live session — browser/WebRTC sessions included. Takes the session id (`sessionId` of a phone session); a telephony call id answers 404 and the call keeps running. Deletes the room, which drops every participant; the normal close and metering flow runs via the room webhooks. Idempotent: ending an already-ended session returns `status: \"already_ended\"`. Use this from your backend to stop billing for a session your client can no longer reach.",
         "operationId": "endCall",
         "tags": [
           "Telephony"
@@ -3579,7 +3569,7 @@
           },
           {
             "in": "query",
-            "name": "source_session_id",
+            "name": "sourceSessionId",
             "required": false,
             "schema": {
               "type": "string"
@@ -8979,7 +8969,6 @@
         "additionalProperties": false,
         "required": [
           "accessToken",
-          "appSecret",
           "phoneNumberId"
         ],
         "properties": {
@@ -8989,13 +8978,6 @@
             "maxLength": 1024,
             "writeOnly": true,
             "description": "A Meta system user access token with the `whatsapp_business_management` and `whatsapp_business_messaging` permissions, assigned to the WhatsApp Business Account that owns the number. Stored encrypted and never returned."
-          },
-          "appSecret": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256,
-            "writeOnly": true,
-            "description": "The app secret of the Meta app that receives your `calls` webhooks. Speko checks every webhook signature with it. Stored encrypted and never returned."
           },
           "phoneNumberId": {
             "type": "string",

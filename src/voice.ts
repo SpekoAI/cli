@@ -112,7 +112,7 @@ export async function transcribe(
   const form = new FormData();
   // Part order matters: the router reads `request`, then `audio`.
   form.append('request', new Blob([JSON.stringify(request)], { type: 'application/json' }), 'request.json');
-  form.append('audio', new Blob([new Uint8Array(audio)], { type: 'audio/wav' }), 'audio.wav');
+  form.append('audio', new Blob([new Uint8Array(audio)], { type: 'application/octet-stream' }), 'audio.wav');
   const response = await post('/v1/stt/transcriptions', form, {}, fetchImpl);
   return (await response.json()) as { text: string } & Record<string, unknown>;
 }
@@ -221,10 +221,30 @@ export const VOICE_HELP: readonly string[] = [
   '  API key (sk_speko_…). The CLI login session is not accepted there.',
   '  --model routes to that model (with --provider, or as provider/model);',
   '  --provider alone lets the router pick among that provider\'s models.',
-  '  --json prints the full router response.',
+  '  --json prints the router response (synthesize: the file summary).',
 ];
 
+/** Flags that take a value: a bare one would otherwise read as the string "true". */
+const VALUE_FLAGS = new Set([
+  'text', 'output', 'prompt', 'system', 'voice', 'language',
+  'provider', 'model', 'sample-rate', 'max-output-tokens',
+]);
+
+function requireFlagValues(args: readonly string[]): void {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (!arg.startsWith('--') || arg.includes('=')) continue;
+    const name = arg.slice(2);
+    if (!VALUE_FLAGS.has(name)) continue;
+    const next = args[i + 1];
+    if (next === undefined || next.startsWith('--')) {
+      throw new UsageError(`--${name} needs a value.`);
+    }
+  }
+}
+
 export async function voice(out: Output, args: readonly string[]): Promise<ExitCode> {
+  requireFlagValues(args.slice(2));
   const { flags, positionals } = parseFlags(args.slice(2));
   const command = args[1];
 
