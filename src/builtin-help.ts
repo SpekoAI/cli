@@ -197,6 +197,26 @@ export const BUILTIN_HELP: Readonly<Record<string, BuiltinHelp>> = {
       '  --json   The probe result as JSON.',
     ],
   },
+  admin: {
+    usage: 'speko-cli admin close-orgs <org_id...> [--file ids.txt] [--apply]',
+    lines: [
+      'Speko staff only: close many workspaces through the admin closure flow.',
+      '',
+      '  Without --apply it is a dry run: it reads each closure plan and prints',
+      '  what would be closed. With --apply it closes only workspaces whose plan',
+      '  is clean (one member, nothing paid, no Stripe customer, no agents,',
+      '  calls, numbers, knowledge bases or voice clones, no blockers). Anything',
+      '  else is listed as SKIPPED for a person to review on the closure card.',
+      '',
+      '  The server checks that you are Speko staff and writes the audit log',
+      '  with you as the actor, exactly as the admin page does.',
+      '',
+      '  --file <path>        Ids, one per line (# starts a comment).',
+      '  --apply              Close. Without it nothing changes.',
+      '  --concurrency <n>    Requests in parallel, 1 to 16 (default 4).',
+      '  --json               Every outcome as JSON.',
+    ],
+  },
   'top-up': {
     usage: 'speko-cli top-up',
     lines: [

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { closeMany, collectIds, formatOutcome, summarize } from './admin.js';
 import { ApiError, apiFetch, NotSignedInError } from './api-client.js';
 import { formatDeviceRows, listDevices, revokeAllDevices, revokeDevice } from './auth-commands.js';
 import { fetchBench, formatBench, formatSessionBench, type SessionStack } from './bench.js';
@@ -73,6 +74,7 @@ Usage
   speko-cli eval run          Prove a prompt change did not break the agent
   speko-cli mcp               Point an MCP client at Speko (no API key needed)
                               (also: eval list, eval generate, eval trends)
+  speko-cli admin close-orgs  Speko staff only: dry-run, then close workspaces
 
 API commands (generated from the OpenAPI document)
   speko-cli <group> <command> [args] [--options]
@@ -487,6 +489,44 @@ async function topUp(out: Output): Promise<ExitCode> {
   return EXIT.ok;
 }
 
+async function admin(out: Output, args: readonly string[]): Promise<ExitCode> {
+  const { flags, positionals } = parseFlags(args.slice(1));
+  if (positionals[0] !== 'close-orgs') {
+    throw new UsageError(`Usage: ${builtinHelpFor('admin')?.[0] ?? 'speko-cli admin close-orgs'}`);
+  }
+  // `parseFlags` takes the word after a flag as its value, so `--apply <id>`
+  // would swallow an id. A present flag means apply; a value is an id.
+  const apply = flags['apply'] !== undefined;
+  const extra = apply && flags['apply'] !== 'true' ? [flags['apply'] as string] : [];
+  const ids = collectIds([...positionals.slice(1), ...extra], flags['file']);
+  if (ids.length === 0) {
+    throw new UsageError('No organization ids. Pass them as arguments or with --file.');
+  }
+  const concurrency = flags['concurrency'] === undefined ? undefined : Number(flags['concurrency']);
+  if (
+    concurrency !== undefined &&
+    (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16)
+  ) {
+    throw new UsageError('--concurrency must be a whole number from 1 to 16.');
+  }
+  out.text(
+    apply
+      ? `Closing ${ids.length} workspace(s)…`
+      : `Dry run for ${ids.length} workspace(s). Nothing is closed without --apply.`,
+  );
+  const outcomes = await closeMany(ids, apply, {
+    ...(concurrency === undefined ? {} : { concurrency }),
+    onResult: (o) => out.text(formatOutcome(o)),
+  });
+  const counts = summarize(outcomes);
+  out.text('');
+  out.text(
+    `closed ${counts.closed} · would close ${counts.would_close} · already closed ${counts.already_closed} · skipped ${counts.skipped} · errors ${counts.error}`,
+  );
+  out.json({ apply, counts, outcomes });
+  return counts.error > 0 ? EXIT.runtime : EXIT.ok;
+}
+
 async function doctor(out: Output): Promise<ExitCode> {
   const diagnostics = await fetchDiagnostics();
   // Two extra reads, so the report can say whether the agents that exist can
@@ -820,6 +860,8 @@ export async function run(argv: readonly string[]): Promise<ExitCode> {
       return await mcp(out);
     case 'top-up':
       return await topUp(out);
+    case 'admin':
+      return await admin(out, args);
     default: {
       // Anything not hand-written is looked up in the generated table, so a new
       // API endpoint becomes available by regenerating rather than by editing

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.6
+
+- `speko-cli admin close-orgs <org_id...> [--file ids.txt] [--apply]` is for
+  Speko staff only. It does a dry run of the admin closure plan for each
+  workspace, and with `--apply` it closes the ones that are clean: one member,
+  nothing paid, nothing built and no blockers. Every other workspace is listed
+  as `SKIPPED`. The server refuses anyone who is not staff.
+
 ## 0.1.5
 
 - `speko-cli top-up` prints a one-tap payment link for the signed-in

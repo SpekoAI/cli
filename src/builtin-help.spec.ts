@@ -24,6 +24,7 @@ const HAND_WRITTEN = [
   'eval',
   'mcp',
   'top-up',
+  'admin',
 ] as const;
 
 describe('builtin help', () => {
