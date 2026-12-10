@@ -144,7 +144,7 @@ export function buildChecks(findings: Findings): Check[] {
     checks.push({
       state: 'info',
       label: 'Router',
-      detail: 'Not checked. Set SPEKO_ROUTER_URL and SPEKO_API_KEY (the voice commands need both).',
+      detail: 'Set SPEKO_ROUTER_URL and SPEKO_API_KEY to probe the router directly.',
     });
   } else if (router.ok) {
     checks.push({

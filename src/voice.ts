@@ -106,12 +106,13 @@ async function post(
   headers: Record<string, string>,
   fetchImpl: typeof fetch,
 ): Promise<Response> {
-  const target = process.env['SPEKO_API_KEY']?.trim()
+  const direct = Boolean(process.env['SPEKO_API_KEY']?.trim());
+  const target = direct
     ? { origin: routerUrl(), key: apiKey(), credentialId: randomUUID() }
     : await deviceVoiceCredential(VOICE_OPERATIONS[path], fetchImpl);
   const response = await fetchImpl(`${target.origin}${path}`, {
     method: 'POST',
-    redirect: 'error',
+    ...(!direct && { redirect: 'error' as const }),
     headers: {
       Authorization: `Bearer ${target.key}`,
       'User-Agent': userAgent(CLI_VERSION),

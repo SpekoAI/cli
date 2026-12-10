@@ -213,10 +213,9 @@ local, and says so.
 so the two can never disagree about what is signed in. Revoking is what actually
 ends access — `speko-cli logout` only clears the local file.
 
-The CLI never creates API keys, and has no command for them at all — the
-API-key endpoints are not in the CLI's surface. A key is a long-lived
-organization credential destined for a production environment, so it is issued
-in the console by a person: <https://platform.speko.ai/agents/keys>.
+Create durable organization API keys in the console at
+<https://platform.speko.ai/agents/keys>. Device voice commands use a short-lived
+credential issued for each inference request.
 
 A CLI session also cannot read one. `speko-cli whoami` shows three scopes where
 a browser session holds six; `speko:credentials` is not among them, so the
