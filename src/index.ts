@@ -2,7 +2,7 @@
 
 import { ApiError, apiFetch, NotSignedInError } from './api-client.js';
 import { formatDeviceRows, listDevices, revokeAllDevices, revokeDevice } from './auth-commands.js';
-import { fetchBench, formatBench, formatSessionBench, type SessionStack } from './bench.js';
+import { fetchBench, fetchSessionBenchmarks, formatBench, formatSessionBench, type SessionStack } from './bench.js';
 import { builtinHelpFor, isHelpFlag, wantsHelp } from './builtin-help.js';
 import {
   buildCallBody,
@@ -479,15 +479,11 @@ async function bench(out: Output, args: readonly string[]): Promise<ExitCode> {
       return EXIT.usage;
     }
     const session = await apiFetch<SessionStack>(`/sessions/${encodeURIComponent(sessionId)}`);
-    // Compare all stages for the same language in one public scores read.
-    const scores = await fetchBench({
-      limit: '1000',
-      ...(session.language && session.language !== 'unknown' ? { language: session.language } : {}),
-    });
+    const baseline = await fetchSessionBenchmarks(session.language);
     out.text('');
-    for (const line of formatSessionBench(session, scores.scores)) out.text(line);
+    for (const line of formatSessionBench(session, baseline.scores, baseline.language)) out.text(line);
     out.text('');
-    out.json({ session, scores: scores.scores });
+    out.json({ session, scores: baseline.scores, benchmarkLanguage: baseline.language });
     return EXIT.ok;
   }
 

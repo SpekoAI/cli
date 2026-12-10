@@ -102,7 +102,8 @@ speko-cli benchmarks lookup-benchmarks --data '{"language":"nb","modalities":["s
 ```
 
 The measured rankings per stage and language, from `POST /v1/benchmarks`.
-`bench` was removed in 1.0; see [MIGRATION.md](https://github.com/SpekoAI/cli/blob/next/MIGRATION.md).
+Use `speko-cli bench stt --language nb` for published score rows or
+`speko-cli bench session <id>` to compare attributed session usage.
 
 ## Speech and LLM calls
 

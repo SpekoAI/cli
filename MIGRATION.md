@@ -82,8 +82,8 @@ the credential was granted. The email, role and per-session scopes came from
 
 `bench` reads public scores from `GET /v1/benchmarks/scores`.
 `bench session <id>` compares model usage reported for a signed-in workspace
-session with published scores. Model usage can be incomplete while a call
-is still running or settling.
+session with published scores for its baseline language. Some relay, zero-charge
+or BYOK work may lack attribution even after the call has settled.
 
 ## Generated commands
 

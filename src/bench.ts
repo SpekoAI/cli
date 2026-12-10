@@ -130,7 +130,7 @@ export interface SessionStack {
   readonly language?: string | null;
   readonly status?: string | null;
   readonly durationSeconds?: number | null;
-  readonly usage: readonly { metric: string; provider: string; model: string | null }[];
+  readonly usage: readonly { id?: string; metric: string; provider: string; model: string | null }[];
 }
 
 const STAGE_BY_METRIC = new Map([
@@ -143,19 +143,43 @@ export interface StackStage {
   readonly model: string;
 }
 
-/** Metered provider/model pairs reported by this session, including fallbacks. */
+/** Usage rows with a provider and model from the same metering record. */
 export function stackStages(session: SessionStack): StackStage[] {
   const seen = new Set<string>();
   const stages: StackStage[] = [];
-  for (const { metric, provider, model } of session.usage) {
+  for (const { id, metric, provider, model } of session.usage) {
     const stage = STAGE_BY_METRIC.get(metric);
-    if (!stage || !model) continue;
+    // The relay debit view pairs a ledger provider with the original
+    // execution model. A fallback can make those describe different attempts.
+    if (!stage || !model || id?.startsWith('relay_debit:')) continue;
     const key = JSON.stringify([stage, provider, model]);
     if (seen.has(key)) continue;
     seen.add(key);
     stages.push({ stage, provider, model });
   }
   return stages;
+}
+
+/** Vendor spellings used by the cell's TTS benchmark catalog. */
+const TTS_PROVIDER_ALIASES = new Map([['fish', 'fishaudio'], ['gemini', 'google-tts'], ['google', 'google-tts']]);
+const benchmarkProvider = (stage: string, provider: string): string => {
+  const name = provider.toLowerCase();
+  return stage === 'tts' ? TTS_PROVIDER_ALIASES.get(name) ?? name : name;
+};
+
+export async function fetchSessionBenchmarks(
+  language: string | null | undefined,
+): Promise<{ language: string | null; scores: readonly BenchScore[] }> {
+  const normalized = language?.toLowerCase();
+  if (!normalized || normalized === 'unknown') return { language: null, scores: [] };
+  const primary = normalized.split('-')[0];
+  const candidates = new Set([language!, normalized, primary!]);
+  for (const candidate of candidates) {
+    if (candidate.length < 2 || candidate.length > 12) continue;
+    const { scores } = await fetchBench({ language: candidate, limit: '1000' });
+    if (scores.length) return { language: candidate, scores };
+  }
+  return { language: null, scores: [] };
 }
 
 /**
@@ -173,9 +197,9 @@ export function scoreFor(
   return scores.find(
     (s) =>
       s.stage === stage.stage &&
-      s.provider.toLowerCase() === stage.provider.toLowerCase() &&
+      benchmarkProvider(s.stage, s.provider) === benchmarkProvider(stage.stage, stage.provider) &&
       s.model === stage.model &&
-      (!language || s.language === language),
+      s.language === language,
   );
 }
 
@@ -188,15 +212,16 @@ export function bestFor(
   const key = RANK_BY[stage];
   if (!key) return undefined;
   const candidates = scores.filter(
-    (s) => s.stage === stage && (!language || s.language === language) && s[key] !== undefined,
+    (s) => s.stage === stage && s.language === language && s[key] !== undefined,
   );
   return rankScores(candidates, stage)[0];
 }
 
-export function formatSessionBench(session: SessionStack, scores: readonly BenchScore[]): string[] {
+export function formatSessionBench(session: SessionStack, scores: readonly BenchScore[], benchmarkLanguage: string | null): string[] {
   const stages = stackStages(session);
   if (stages.length === 0) {
-    return ['This session has no model usage with benchmark attribution yet.'];
+    return ['This session has no model usage with a confirmed provider and model.',
+      '  Some relay, zero-charge, or BYOK work may have no such record.'];
   }
 
   const language = session.language ?? null;
@@ -207,13 +232,16 @@ export function formatSessionBench(session: SessionStack, scores: readonly Bench
     .filter(Boolean)
     .join('  ');
   lines.push(`  Session ${session.id}  ${meta}`);
+  lines.push(benchmarkLanguage
+    ? `  Published baseline for ${benchmarkLanguage} (session language; leg languages are unavailable).`
+    : '  No published baseline for the session language.');
   lines.push('');
   lines.push(
-    `  ${'STAGE'.padEnd(5)}  ${'RAN'.padEnd(idWidth)}  ${'WER'.padStart(6)}  ${'LATENCY'.padStart(7)}  ${'$/MIN'.padStart(8)}`,
+    `  ${'STAGE'.padEnd(5)}  ${'MODEL'.padEnd(idWidth)}  ${'WER'.padStart(6)}  ${'LATENCY'.padStart(7)}  ${'$/MIN'.padStart(8)}`,
   );
 
   for (const stage of stages) {
-    const score = scoreFor(scores, stage, language);
+    const score = scoreFor(scores, stage, benchmarkLanguage);
     const id = `${stage.provider}:${stage.model}`.padEnd(idWidth);
     const wer = cell(score?.wer_p50, (n) => `${(n * 100).toFixed(1)}%`).padStart(6);
     const latency = cell(score?.latency_p50_ms, (n) => `${Math.round(n)}ms`).padStart(7);
@@ -227,10 +255,10 @@ export function formatSessionBench(session: SessionStack, scores: readonly Bench
   // no-op row, so what remains is a list of things worth changing.
   const alternatives: string[] = [];
   for (const stage of stages) {
-    const best = bestFor(scores, stage.stage, language);
+    const best = bestFor(scores, stage.stage, benchmarkLanguage);
     if (!best) continue;
     if (
-      best.provider.toLowerCase() === stage.provider.toLowerCase() &&
+      benchmarkProvider(best.stage, best.provider) === benchmarkProvider(stage.stage, stage.provider) &&
       best.model === stage.model
     ) {
       continue;
@@ -242,7 +270,7 @@ export function formatSessionBench(session: SessionStack, scores: readonly Bench
         ? (n: number) => `${(n * 100).toFixed(1)}% WER`
         : (n: number) => `${Math.round(n)}ms`;
     const bestValue = best[key] as number | undefined;
-    const ranValue = scoreFor(scores, stage, language)?.[key] as number | undefined;
+    const ranValue = scoreFor(scores, stage, benchmarkLanguage)?.[key] as number | undefined;
     if (bestValue === undefined) continue;
     const ran = ranValue === undefined ? 'unmeasured' : format(ranValue);
     alternatives.push(
@@ -252,11 +280,11 @@ export function formatSessionBench(session: SessionStack, scores: readonly Bench
 
   if (alternatives.length > 0) {
     lines.push('');
-    lines.push(`  Best measured for ${language ?? 'this stage'}:`);
+    lines.push(`  Best measured for ${benchmarkLanguage}:`);
     lines.push(...alternatives);
   }
 
   lines.push('');
-  lines.push('  Model usage comes from the session. Figures come from published benchmarks.');
+  lines.push('  The table includes usage with provider and model attribution. Some relay, zero-charge, or BYOK work may be absent.');
   return lines;
 }

@@ -179,7 +179,7 @@ export function buildChecks(findings: Findings): Check[] {
     const { providers, constraints, last_failure } = diagnostics.value;
     const usable = providers.usable.map(({ provider }) => provider).join(', ');
     const unavailable = providers.unusable.map(({ provider }) => provider).join(', ');
-    checks.push({ state: usable ? 'ok' : 'info', label: 'Usable providers', detail: usable || 'None reported.' });
+    checks.push({ state: usable ? 'ok' : 'warn', label: 'Usable providers', detail: usable || 'No providers reported as usable. Check workspace provider keys and managed route availability.' });
     if (unavailable) checks.push({ state: 'info', label: 'Unavailable providers', detail: unavailable });
     for (const item of constraints) {
       checks.push({ state: 'info', label: item.provider, detail: `${item.applies_to} — ${item.constraint}` });

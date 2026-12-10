@@ -13,11 +13,9 @@ platform swap. See [MIGRATION.md](https://github.com/SpekoAI/cli/blob/next/MIGRA
   `/v1/sessions/{id}/transcript` and the report from `/v1/calls/{id}/report`,
   and exits 1 when nobody answered.
 - `logs` prints the platform's call events: time, type, source and leg.
-- `doctor` checks sign-in, credit and router access. It no longer reads
-  `/v1/diagnostics`, which the new platform does not serve.
+- `doctor` reports sign-in, credit, router access, provider coverage and the latest failure.
 - `whoami` shows the organization from `/v1/organization`.
-- `bench` is removed: `/v1/benchmarks/scores` is not served. Use
-  `speko-cli benchmarks lookup-benchmarks`.
+- `bench` reads the public score board. `bench session <id>` compares attributed usage.
 - The command table is generated from `spec/openapi.json`, pinned in this repo.
 
 ## 0.1.5
