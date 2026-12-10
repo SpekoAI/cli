@@ -1,3 +1,4 @@
+import { benchmarkModel, benchmarkProvider } from './bench.js';
 import { ApiError, apiFetch, NotSignedInError } from './api-client.js';
 import { EXIT, type ExitCode, routerUrl, UsageError } from './constants.js';
 import { userAgent } from './credentials.js';
@@ -37,17 +38,39 @@ export type Reading<T> =
       readonly kind?: FailureKind;
     };
 
+const CASCADE_STAGES = ['stt', 'llm', 'tts'] as const;
+type CascadeStage = typeof CASCADE_STAGES[number];
+
+interface AgentPins {
+  readonly id: string;
+  readonly name: string;
+  readonly runMode: 'cascade' | 's2s';
+  readonly voice?: string | null;
+  readonly stackPreferences?: {
+    readonly allowedProviders?: Partial<Record<CascadeStage, readonly string[]>>;
+    readonly strictProviders?: boolean;
+  } | null;
+}
+
+interface DiagnosticRoute {
+  readonly stage: CascadeStage;
+  readonly provider: string;
+  readonly model: string;
+}
+
 interface Diagnostics {
   readonly providers: {
     readonly usable: readonly { provider: string }[];
     readonly unusable: readonly { provider: string; reason: string }[];
   };
   readonly constraints: readonly { provider: string; applies_to: string; constraint: string }[];
+  readonly execution_routes?: readonly DiagnosticRoute[] | null;
   readonly last_failure: { session_id: string; status: string; ended_at: string | null } | null;
 }
 
 export interface Findings {
   readonly diagnostics?: Reading<Diagnostics>;
+  readonly agents?: Reading<readonly AgentPins[]>;
   readonly organization: Reading<Organization>;
   readonly balance: Reading<Balance>;
   /** `null` when SPEKO_ROUTER_URL or SPEKO_API_KEY is not set, so nothing was asked. */
@@ -94,7 +117,7 @@ async function readRouter(fetchImpl: typeof fetch): Promise<Reading<{ models: nu
 }
 
 export async function runChecks(fetchImpl: typeof fetch = fetch): Promise<Findings> {
-  const [organization, balance, router, diagnostics] = await Promise.all([
+  const [organization, balance, router, diagnostics, agents] = await Promise.all([
     // A 403 on the organization is a sign-in that lost the workspace: exit 3,
     // as every other command does. A 403 on the balance stays informational.
     read(fetchOrganization, [401, 403]),
@@ -108,8 +131,13 @@ export async function runChecks(fetchImpl: typeof fetch = fetch): Promise<Findin
       }
       return result;
     }),
+    read(async () => {
+      const list = await apiFetch<unknown>('/agents');
+      if (!Array.isArray(list)) throw new Error('The cell returned no agent list.');
+      return list as AgentPins[];
+    }),
   ]);
-  return { organization, balance, router, diagnostics };
+  return { organization, balance, router, diagnostics, agents };
 }
 
 export type CheckState = 'ok' | 'warn' | 'info';
@@ -129,6 +157,15 @@ const MARK: Record<CheckState, string> = { ok: '✓', warn: '!', info: '·' };
  * doctor that warns about everything it notices trains the reader to skim it,
  * and then the one line that mattered gets skimmed too.
  */
+function hasRoute(routes: readonly DiagnosticRoute[], stage: CascadeStage, pin: string): boolean {
+  const [provider, ...parts] = pin.split(':');
+  if (!provider) return false;
+  const model = parts.join(':');
+  return routes.some((route) => route.stage === stage &&
+    benchmarkProvider(stage, route.provider) === benchmarkProvider(stage, provider) &&
+    (!model || benchmarkModel(stage, route.provider, route.model) === benchmarkModel(stage, provider, model)));
+}
+
 export function buildChecks(findings: Findings): Check[] {
   const checks: Check[] = [];
   const { organization, balance, router } = findings;
@@ -183,6 +220,25 @@ export function buildChecks(findings: Findings): Check[] {
     if (unavailable) checks.push({ state: 'info', label: 'Unavailable providers', detail: unavailable });
     for (const item of constraints) {
       checks.push({ state: 'info', label: item.provider, detail: `${item.applies_to} — ${item.constraint}` });
+    }
+    const routes = diagnostics.value.execution_routes;
+    if (routes && findings.agents?.ok) {
+      for (const agent of findings.agents.value) {
+        if (agent.runMode !== 'cascade') continue;
+        const dead = CASCADE_STAGES.filter((stage) => {
+          const pins = agent.stackPreferences?.allowedProviders?.[stage];
+          return pins?.length && !pins.some((pin) => hasRoute(routes, stage, pin));
+        });
+        const voiceVendor = agent.voice?.includes(':') ? agent.voice.split(':')[0] : undefined;
+        const deadVoice = voiceVendor && !hasRoute(routes, 'tts', voiceVendor);
+        if (dead.length || deadVoice) {
+          checks.push({
+            state: agent.stackPreferences?.strictProviders || deadVoice ? 'warn' : 'info',
+            label: agent.name || agent.id,
+            detail: `No eligible route for ${[...dead, ...(deadVoice ? ['selected voice provider'] : [])].join(', ')}.`,
+          });
+        }
+      }
     }
     if (last_failure) {
       checks.push({ state: 'info', label: 'Last failure', detail: [last_failure.session_id, last_failure.ended_at].filter(Boolean).join(' ') });

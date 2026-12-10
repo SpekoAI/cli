@@ -10,10 +10,12 @@ it('uses the cell’s metered model pairs, including distinct models in one stag
       speech,
       speech,
       { ...speech, id: "relay_debit:0", provider: "other" },
+      { ...speech, id: "relay_debit:1", provider: "fallback", attributedModel: "served-model" },
       { metric: 'tts_characters', provider: 'elevenlabs', model: 'eleven_flash_v2_5' },
     ],
   })).toEqual([
     { stage: 'tts', provider: 'cartesia', model: 'sonic-3' },
+    { stage: 'tts', provider: 'fallback', model: 'served-model' },
     { stage: 'tts', provider: 'elevenlabs', model: 'eleven_flash_v2_5' },
   ]);
 });

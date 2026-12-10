@@ -69,7 +69,7 @@ value flag given without a value (`--prompt` at the end) exits 2.
 
 `doctor` reads the workspace and credit balance from the cell, and uses
 `GET /v1/diagnostics` for provider availability, constraints and the latest
-failed session. When configured, it probes the router with `SPEKO_API_KEY`.
+failed session and checks configured cascade provider pins against eligible routes. When configured, it probes the router with `SPEKO_API_KEY`.
 `--json` returns `{ checks, findings }`.
 
 ## `whoami`

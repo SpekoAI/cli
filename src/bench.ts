@@ -130,7 +130,7 @@ export interface SessionStack {
   readonly language?: string | null;
   readonly status?: string | null;
   readonly durationSeconds?: number | null;
-  readonly usage: readonly { id?: string; metric: string; provider: string; model: string | null }[];
+  readonly usage: readonly { id?: string; metric: string; provider: string; model: string | null; attributedModel?: string }[];
 }
 
 const STAGE_BY_METRIC = new Map([
@@ -147,25 +147,45 @@ export interface StackStage {
 export function stackStages(session: SessionStack): StackStage[] {
   const seen = new Set<string>();
   const stages: StackStage[] = [];
-  for (const { id, metric, provider, model } of session.usage) {
+  for (const { id, metric, provider, model, attributedModel } of session.usage) {
     const stage = STAGE_BY_METRIC.get(metric);
     // The relay debit view pairs a ledger provider with the original
     // execution model. A fallback can make those describe different attempts.
-    if (!stage || !model || id?.startsWith('relay_debit:')) continue;
-    const key = JSON.stringify([stage, provider, model]);
+    const observedModel = id?.startsWith('relay_debit:') ? attributedModel : model;
+    if (!stage || !observedModel) continue;
+    const key = JSON.stringify([stage, provider, observedModel]);
     if (seen.has(key)) continue;
     seen.add(key);
-    stages.push({ stage, provider, model });
+    stages.push({ stage, provider, model: observedModel });
   }
   return stages;
 }
 
-/** Vendor spellings used by the cell's TTS benchmark catalog. */
-const TTS_PROVIDER_ALIASES = new Map([['fish', 'fishaudio'], ['gemini', 'google-tts'], ['google', 'google-tts']]);
-const benchmarkProvider = (stage: string, provider: string): string => {
+/** Verified provider and model spellings from the cell's benchmark catalog. */
+const BENCHMARK_PROVIDER_ALIASES = new Map([
+  ['stt:fish', 'fishaudio'], ['tts:fish', 'fishaudio'],
+  ['tts:gemini', 'google-tts'], ['tts:google', 'google-tts'],
+]);
+const BENCHMARK_MODEL_ALIASES = new Map([
+  ['stt:xai:grok-stt', 'stt'],
+  ['llm:anthropic:claude-haiku-4-5-20251001', 'claude-haiku-4-5'],
+  ['tts:palabra:auto', 'palabra-tts-v1'],
+]);
+
+export function benchmarkProvider(stage: string, provider: string): string {
   const name = provider.toLowerCase();
-  return stage === 'tts' ? TTS_PROVIDER_ALIASES.get(name) ?? name : name;
-};
+  return BENCHMARK_PROVIDER_ALIASES.get(`${stage}:${name}`) ?? name;
+}
+
+export function benchmarkModel(stage: string, provider: string, model: string): string {
+  return BENCHMARK_MODEL_ALIASES.get(`${stage}:${benchmarkProvider(stage, provider)}:${model}`) ?? model;
+}
+
+function sameModel(a: BenchScore, b: StackStage): boolean {
+  return a.stage === b.stage &&
+    benchmarkProvider(a.stage, a.provider) === benchmarkProvider(b.stage, b.provider) &&
+    benchmarkModel(a.stage, a.provider, a.model) === benchmarkModel(b.stage, b.provider, b.model);
+}
 
 export async function fetchSessionBenchmarks(
   language: string | null | undefined,
@@ -194,13 +214,7 @@ export function scoreFor(
   stage: StackStage,
   language: string | null | undefined,
 ): BenchScore | undefined {
-  return scores.find(
-    (s) =>
-      s.stage === stage.stage &&
-      benchmarkProvider(s.stage, s.provider) === benchmarkProvider(stage.stage, stage.provider) &&
-      s.model === stage.model &&
-      s.language === language,
-  );
+  return scores.find((score) => score.language === language && sameModel(score, stage));
 }
 
 /** The best measured row for a stage and language, on that stage's ranking axis. */
@@ -257,12 +271,7 @@ export function formatSessionBench(session: SessionStack, scores: readonly Bench
   for (const stage of stages) {
     const best = bestFor(scores, stage.stage, benchmarkLanguage);
     if (!best) continue;
-    if (
-      benchmarkProvider(best.stage, best.provider) === benchmarkProvider(stage.stage, stage.provider) &&
-      best.model === stage.model
-    ) {
-      continue;
-    }
+    if (sameModel(best, stage)) continue;
     const key = RANK_BY[stage.stage];
     if (!key) continue;
     const format =

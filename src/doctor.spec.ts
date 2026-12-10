@@ -139,3 +139,19 @@ it('reports provider coverage, constraints and the most recent failure from the 
   expect(find(findings, 'openai')?.detail).toContain('Use a supported voice');
   expect(find(findings, 'Last failure')?.detail).toContain('failed_1');
 });
+
+it('warns when a strict cascade pin has no eligible execution route', () => {
+  const findings: Findings = {
+    ...healthy,
+    diagnostics: { ok: true, value: {
+      providers: { usable: [{ provider: 'openai' }], unusable: [] },
+      constraints: [], last_failure: null,
+      execution_routes: [{ stage: 'llm', provider: 'openai', model: 'gpt-4.1-mini' }],
+    } },
+    agents: { ok: true, value: [{
+      id: 'agent1', name: 'Sales', runMode: 'cascade',
+      stackPreferences: { strictProviders: true, allowedProviders: { tts: ['cartesia:sonic-3'] } },
+    }] },
+  };
+  expect(find(findings, 'Sales')).toMatchObject({ state: 'warn', detail: 'No eligible route for tts.' });
+});
