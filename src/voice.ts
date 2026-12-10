@@ -86,6 +86,7 @@ async function deviceVoiceCredential(
     '/api-keys/cli-inference',
     { method: 'POST', redirect: 'error', body: JSON.stringify({ operation }) },
     fetchImpl,
+    true,
   );
   if (typeof response?.origin !== 'string' || typeof response.key !== 'string' ||
       !/^sk_speko_[a-f0-9]{64}$/.test(response.key) || typeof response.credentialId !== 'string' ||

@@ -33,12 +33,14 @@ short-lived credential from the cell and needs no router host setting.
 | `speko-cli voice synthesize --data … --output f` | `speko-cli voice synthesize --text "…" --output f.pcm [--voice v] [--sample-rate 24000]` (16-bit mono PCM, no WAV header) |
 | `speko-cli voice complete --data …` | `speko-cli voice complete --prompt "…" [--system "…"] [--max-output-tokens 512]` |
 
-All three need:
+For direct API-key mode, set both variables:
 
 ```bash
 export SPEKO_ROUTER_URL='https://router.example.com'   # your Speko router host
 export SPEKO_API_KEY=sk_speko_...
 ```
+
+For device mode, run `speko-cli login` and unset `SPEKO_API_KEY`. The target Cell must have a signed relay origin for CLI inference.
 
 `--model provider/model`, or `--model m --provider p`, pins the route; a bare
 `--model` without a provider is refused before the request. `--provider` alone

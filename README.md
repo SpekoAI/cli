@@ -106,6 +106,8 @@ The measured rankings per stage and language, from `POST /v1/benchmarks`.
 
 ## Speech and LLM calls
 
+For direct API-key mode:
+
 ```bash
 export SPEKO_ROUTER_URL='https://router.example.com'   # your Speko router host
 export SPEKO_API_KEY=sk_speko_...
@@ -226,7 +228,7 @@ terminal even though the same login works in both places.
 | Variable | Default |
 | --- | --- |
 | `SPEKO_API_URL` | none: required (the API host; login stores it) |
-| `SPEKO_ROUTER_URL` | none: required by the `voice` commands and the router check in `doctor` |
+| `SPEKO_ROUTER_URL` | none: used by direct API-key voice commands and the router check in `doctor` |
 | `SPEKO_API_KEY` | none: optional override for direct router use (`sk_speko_…`) |
 | `SPEKO_DASHBOARD_URL` | `https://platform.speko.ai` |
 | `XDG_CONFIG_HOME` | `~/.config` |

@@ -254,4 +254,12 @@ describe('signed-in voice', () => {
     await expect(complete({ prompt: 'Hello' }, fetchImpl)).rejects.toThrow(/relay origin/);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
+
+  it('refuses to exchange a device token without its issuing host', async () => {
+    vi.stubEnv('SPEKO_API_URL', 'https://unrelated.test');
+    writeCredentials({ accessToken: 'device-session', apiUrl: '', clientId: 'speko-cli', scope: 'speko:execute', expiresAt: '' });
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(complete({ prompt: 'Hello' }, fetchImpl)).rejects.toThrow(/sign/i);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
