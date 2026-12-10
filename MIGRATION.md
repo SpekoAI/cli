@@ -24,7 +24,8 @@ then `speko-cli login` again.
 ## `voice transcribe`, `voice synthesize`, `voice complete`
 
 These were generated operations on the API host. They now call the router,
-which accepts only API keys (`sk_speko_…`), not the CLI's login session.
+with either a signed-in device or an explicit API key. Device sign-in uses a
+short-lived credential from the cell and needs no router host setting.
 
 | 0.x | 1.0 |
 | --- | --- |
