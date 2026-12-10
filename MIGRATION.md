@@ -67,16 +67,13 @@ value flag given without a value (`--prompt` at the end) exits 2.
 
 ## `doctor`
 
-`/v1/diagnostics` is not served by the new platform. `doctor` now checks:
-
-| Check | Route |
-| --- | --- |
-| Signed in | `GET /v1/organization` |
-| Credit | `GET /v1/credits/balance` |
-| Router | `GET {SPEKO_ROUTER_URL}/v1/models` with `SPEKO_API_KEY` (skipped when either is unset) |
-
-The provider, constraint, agent-reachability and last-failure sections are
-gone. `--json` returns `{ checks, findings }`.
+`doctor` reads the workspace and credit balance from the cell, and uses
+`GET /v1/diagnostics` for provider availability, constraints and the latest
+failed session. It compares explicit cascade provider pins with the route
+inventory as an informational check. The Cell can compile aliases, replacement
+models, primary pins and voices into a different eligible route. When configured,
+the CLI probes the router with `SPEKO_API_KEY`. `--json` returns workspace
+findings and derived checks.
 
 ## `whoami`
 
@@ -86,15 +83,12 @@ the credential was granted. The email, role and per-session scopes came from
 
 ## `bench`
 
-`/v1/benchmarks/scores` is not served by the new platform, so `bench` and
-`bench session` are removed. Use the generated command for `POST /v1/benchmarks`:
-
-```bash
-speko-cli benchmarks lookup-benchmarks --data '{"language":"nb","modalities":["stt"]}'
-```
-
-or the router's `GET /v1/models?language=nb&kind=stt`, which orders the
-routable models by the same measurements.
+`bench` reads public scores from `GET /v1/benchmarks/scores`.
+`bench session <id>` compares model usage reported for a signed-in workspace
+session with published scores for its baseline language. Relay debits outside
+the funded-minute breakdown, zero-charge execution and BYOK work may lack
+attribution even after the call has settled. The baseline uses the overall
+session language because the metered legs carry no individual language.
 
 ## Generated commands
 

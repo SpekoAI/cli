@@ -60,7 +60,8 @@ speko-cli explain INSUFFICIENT_CREDITS
 
 `doctor` exits non-zero when it finds something that will actually stop a call
 working, so it works as a precondition in a script. It checks the stored
-sign-in (`GET /v1/organization`), the credit balance (`GET /v1/credits/balance`)
+sign-in (`GET /v1/organization`), the credit balance (`GET /v1/credits/balance`),
+workspace provider coverage (`GET /v1/diagnostics`),
 and, when `SPEKO_ROUTER_URL` and `SPEKO_API_KEY` are set, that the router
 accepts the key (`GET /v1/models`).
 
@@ -102,7 +103,8 @@ speko-cli benchmarks lookup-benchmarks --data '{"language":"nb","modalities":["s
 ```
 
 The measured rankings per stage and language, from `POST /v1/benchmarks`.
-`bench` was removed in 1.0; see [MIGRATION.md](https://github.com/SpekoAI/cli/blob/next/MIGRATION.md).
+Use `speko-cli bench stt --language nb` for published score rows or
+`speko-cli bench session <id>` to compare attributed session usage.
 
 ## Speech and LLM calls
 
