@@ -45,10 +45,8 @@ interface AgentPins {
   readonly id: string;
   readonly name: string;
   readonly runMode: 'cascade' | 's2s';
-  readonly voice?: string | null;
   readonly stackPreferences?: {
     readonly allowedProviders?: Partial<Record<CascadeStage, readonly string[]>>;
-    readonly strictProviders?: boolean;
   } | null;
 }
 
@@ -129,7 +127,8 @@ export async function runChecks(fetchImpl: typeof fetch = fetch): Promise<Findin
           !Array.isArray(result.providers.unusable) || !Array.isArray(result.constraints)) {
         throw new Error('The cell returned no provider diagnostics.');
       }
-      return result;
+      const { providers, constraints, execution_routes, last_failure } = result;
+      return { providers, constraints, last_failure, ...(execution_routes !== undefined && { execution_routes }) };
     }),
     read(async () => {
       const list = await apiFetch<unknown>('/agents');
@@ -199,7 +198,7 @@ export function buildChecks(findings: Findings): Check[] {
     checks.push({
       state: 'info',
       label: 'Router',
-      detail: 'Not checked. Set SPEKO_ROUTER_URL and SPEKO_API_KEY (the voice commands need both).',
+      detail: 'Set SPEKO_ROUTER_URL and SPEKO_API_KEY to probe the router directly.',
     });
   } else if (router.ok) {
     checks.push({
@@ -229,13 +228,11 @@ export function buildChecks(findings: Findings): Check[] {
           const pins = agent.stackPreferences?.allowedProviders?.[stage];
           return pins?.length && !pins.some((pin) => hasRoute(routes, stage, pin));
         });
-        const voiceVendor = agent.voice?.includes(':') ? agent.voice.split(':')[0] : undefined;
-        const deadVoice = voiceVendor && !hasRoute(routes, 'tts', voiceVendor);
-        if (dead.length || deadVoice) {
+        if (dead.length) {
           checks.push({
-            state: agent.stackPreferences?.strictProviders || deadVoice ? 'warn' : 'info',
+            state: 'info',
             label: agent.name || agent.id,
-            detail: `No eligible route for ${[...dead, ...(deadVoice ? ['selected voice provider'] : [])].join(', ')}.`,
+            detail: `Configured ${dead.join(', ')} pins have no direct match in the route inventory.`,
           });
         }
       }

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { formatSessionBench, stackStages } from './bench.js';
+import { formatSessionBench, stackStages, validateBoardFlags } from './bench.js';
 
 it('uses the cell’s metered model pairs, including distinct models in one stage', () => {
   const speech = { metric: 'tts_characters', provider: 'cartesia', model: 'sonic-3' };
@@ -18,6 +18,12 @@ it('uses the cell’s metered model pairs, including distinct models in one stag
     { stage: 'tts', provider: 'fallback', model: 'served-model' },
     { stage: 'tts', provider: 'elevenlabs', model: 'eleven_flash_v2_5' },
   ]);
+});
+
+it('validates stage and numeric limits before contacting the cell', () => {
+  expect(() => validateBoardFlags({ stage: 'unknown' })).toThrow(/Choose a stage/);
+  expect(() => validateBoardFlags({ limit: '0' })).toThrow(/integer from 1 to 1000/);
+  expect(() => validateBoardFlags({ stage: 'stt', limit: '1000' })).not.toThrow();
 });
 
 it('uses the benchmark language and verified vendor spelling for attribution', () => {

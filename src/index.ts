@@ -2,7 +2,7 @@
 
 import { ApiError, apiFetch, NotSignedInError } from './api-client.js';
 import { formatDeviceRows, listDevices, revokeAllDevices, revokeDevice } from './auth-commands.js';
-import { fetchBench, fetchSessionBenchmarks, formatBench, formatSessionBench, type SessionStack } from './bench.js';
+import { fetchBench, fetchSessionBenchmarks, formatBench, formatSessionBench, validateBoardFlags, type SessionStack } from './bench.js';
 import { builtinHelpFor, isHelpFlag, wantsHelp } from './builtin-help.js';
 import {
   buildCallBody,
@@ -487,12 +487,14 @@ async function bench(out: Output, args: readonly string[]): Promise<ExitCode> {
     return EXIT.ok;
   }
 
-  const response = await fetchBench({
+  const board = {
     ...(stage ? { stage } : {}),
-    ...(flags['language'] ? { language: flags['language'] } : {}),
-    ...(flags['provider'] ? { provider: flags['provider'] } : {}),
-    ...(flags['limit'] ? { limit: flags['limit'] } : {}),
-  });
+    ...(flags['language'] !== undefined ? { language: flags['language'] } : {}),
+    ...(flags['provider'] !== undefined ? { provider: flags['provider'] } : {}),
+    ...(flags['limit'] !== undefined ? { limit: flags['limit'] } : {}),
+  };
+  validateBoardFlags(board);
+  const response = await fetchBench(board);
 
   out.text('');
   for (const line of formatBench(response, stage)) out.text(line);
@@ -508,7 +510,8 @@ async function doctor(out: Output): Promise<ExitCode> {
   out.text('');
   for (const line of formatChecks(checks)) out.text(line);
   out.text('');
-  out.json({ checks, findings });
+  const { agents: _agents, ...workspaceFindings } = findings;
+  out.json({ checks, findings: workspaceFindings });
 
   // Exit non-zero when something will actually stop a call working, so this is
   // usable as a precondition in a script rather than only read by a human.

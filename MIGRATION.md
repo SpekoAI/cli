@@ -69,8 +69,11 @@ value flag given without a value (`--prompt` at the end) exits 2.
 
 `doctor` reads the workspace and credit balance from the cell, and uses
 `GET /v1/diagnostics` for provider availability, constraints and the latest
-failed session and checks configured cascade provider pins against eligible routes. When configured, it probes the router with `SPEKO_API_KEY`.
-`--json` returns `{ checks, findings }`.
+failed session. It compares explicit cascade provider pins with the route
+inventory as an informational check. The Cell can compile aliases, replacement
+models, primary pins and voices into a different eligible route. When configured,
+the CLI probes the router with `SPEKO_API_KEY`. `--json` returns workspace
+findings and derived checks.
 
 ## `whoami`
 
@@ -82,8 +85,10 @@ the credential was granted. The email, role and per-session scopes came from
 
 `bench` reads public scores from `GET /v1/benchmarks/scores`.
 `bench session <id>` compares model usage reported for a signed-in workspace
-session with published scores for its baseline language. Some relay, zero-charge
-or BYOK work may lack attribution even after the call has settled.
+session with published scores for its baseline language. Relay debits outside
+the funded-minute breakdown, zero-charge execution and BYOK work may lack
+attribution even after the call has settled. The baseline uses the overall
+session language because the metered legs carry no individual language.
 
 ## Generated commands
 

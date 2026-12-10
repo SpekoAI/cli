@@ -1,4 +1,4 @@
-import { apiUrl, checkedHost } from './constants.js';
+import { apiUrl, checkedHost, UsageError } from './constants.js';
 import { readCredentials, userAgent } from './credentials.js';
 import { CLI_VERSION } from './version.js';
 
@@ -79,6 +79,15 @@ const RANK_BY: Record<string, keyof BenchScore | null> = {
   llm: 'latency_p50_ms',
   s2s: 'latency_p50_ms',
 };
+
+export function validateBoardFlags({ stage, language, provider, limit }: { stage?: string; language?: string; provider?: string; limit?: string }): void {
+  if (stage && !Object.hasOwn(RANK_BY, stage)) throw new UsageError('Choose a stage: stt, llm, tts or s2s.');
+  if (language !== undefined && (language.length < 2 || language.length > 12)) throw new UsageError('Use a benchmark language of 2 to 12 characters.');
+  if (provider !== undefined && (provider.length < 1 || provider.length > 64)) throw new UsageError('Use a provider ID of 1 to 64 characters.');
+  if (limit !== undefined && (!/^\d+$/.test(limit) || Number(limit) < 1 || Number(limit) > 1000)) {
+    throw new UsageError('--limit must be an integer from 1 to 1000.');
+  }
+}
 
 export function rankScores(scores: readonly BenchScore[], stage: string | undefined): BenchScore[] {
   const key = stage ? RANK_BY[stage] : null;
@@ -187,13 +196,19 @@ function sameModel(a: BenchScore, b: StackStage): boolean {
     benchmarkModel(a.stage, a.provider, a.model) === benchmarkModel(b.stage, b.provider, b.model);
 }
 
+// Match the Cell benchmark dataset's canonical primary-language aliases.
+const PRIMARY_LANGUAGE_ALIASES = new Map([
+  ['tl', 'fil'], ['tgl', 'fil'], ['no', 'nb'], ['nob', 'nb'], ['nn', 'nb'],
+]);
+
 export async function fetchSessionBenchmarks(
   language: string | null | undefined,
 ): Promise<{ language: string | null; scores: readonly BenchScore[] }> {
   const normalized = language?.toLowerCase();
   if (!normalized || normalized === 'unknown') return { language: null, scores: [] };
-  const primary = normalized.split('-')[0];
-  const candidates = new Set([language!, normalized, primary!]);
+  const primary = normalized.split('-')[0]!;
+  const canonical = PRIMARY_LANGUAGE_ALIASES.get(primary) ?? primary;
+  const candidates = new Set([language!, normalized, `${canonical}${normalized.slice(primary.length)}`, canonical]);
   for (const candidate of candidates) {
     if (candidate.length < 2 || candidate.length > 12) continue;
     const { scores } = await fetchBench({ language: candidate, limit: '1000' });

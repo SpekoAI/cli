@@ -127,6 +127,7 @@ it('reports provider coverage, constraints and the most recent failure from the 
     if (path === '/organization') return { id: 'org_1', name: 'Acme' };
     if (path === '/credits/balance') return { balanceUsd: 3, currency: 'USD' };
     if (path === '/diagnostics') return {
+      identity: { email: 'owner@example.test' },
       providers: { usable: [{ provider: 'openai' }], unusable: [{ provider: 'cartesia', reason: 'Missing key' }] },
       constraints: [{ provider: 'openai', applies_to: 'tts', constraint: 'Use a supported voice' }],
       last_failure: { session_id: 'failed_1', status: 'failed', ended_at: '2026-12-10T12:00:00Z' },
@@ -134,13 +135,14 @@ it('reports provider coverage, constraints and the most recent failure from the 
     throw new Error('Unexpected endpoint');
   });
   const findings = await runChecks();
+  expect(JSON.stringify(findings.diagnostics)).not.toContain('owner@example.test');
   expect(find(findings, 'Usable providers')?.detail).toBe('openai');
   expect(find(findings, 'Unavailable providers')?.detail).toBe('cartesia');
   expect(find(findings, 'openai')?.detail).toContain('Use a supported voice');
   expect(find(findings, 'Last failure')?.detail).toContain('failed_1');
 });
 
-it('warns when a strict cascade pin has no eligible execution route', () => {
+it('reports a missing direct cascade match without failing the preflight', () => {
   const findings: Findings = {
     ...healthy,
     diagnostics: { ok: true, value: {
@@ -150,8 +152,9 @@ it('warns when a strict cascade pin has no eligible execution route', () => {
     } },
     agents: { ok: true, value: [{
       id: 'agent1', name: 'Sales', runMode: 'cascade',
-      stackPreferences: { strictProviders: true, allowedProviders: { tts: ['cartesia:sonic-3'] } },
+      stackPreferences: { allowedProviders: { tts: ['cartesia:sonic-3'] } },
     }] },
   };
-  expect(find(findings, 'Sales')).toMatchObject({ state: 'warn', detail: 'No eligible route for tts.' });
+  expect(find(findings, 'Sales')).toMatchObject({ state: 'info', detail: 'Configured tts pins have no direct match in the route inventory.' });
+  expect(hasBlockingProblem(buildChecks(findings))).toBe(false);
 });
