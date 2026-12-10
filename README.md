@@ -27,7 +27,7 @@ commands that use an API key (`voice`, `SPEKO_API_KEY`) work without it.
 | `speko-cli doctor` | Why calls are failing: sign-in, credit, router access |
 | `speko-cli top-up` | Prints a one-tap payment link that adds credit; you pick the amount on Stripe |
 | `speko-cli explain <CODE>` | What an error code means, and whether retrying helps |
-| `speko-cli voice transcribe\|synthesize\|complete` | Speech and LLM calls on the router (needs `SPEKO_API_KEY`) |
+| `speko-cli voice transcribe\|synthesize\|complete` | Speech and LLM calls with device sign-in or a router API key |
 | `speko-cli eval` | Generate a test suite for an agent, run it, report regressions |
 | `speko-cli mcp` | Point an MCP client at Speko |
 
@@ -108,6 +108,8 @@ Use `speko-cli bench stt --language nb` for published score rows or
 
 ## Speech and LLM calls
 
+For direct API-key mode:
+
 ```bash
 export SPEKO_ROUTER_URL='https://router.example.com'   # your Speko router host
 export SPEKO_API_KEY=sk_speko_...
@@ -116,7 +118,9 @@ speko-cli voice synthesize --text "Hello" --output hello.pcm
 speko-cli voice complete --prompt "Say hello in French"
 ```
 
-These call the router, which takes only API keys, not the CLI's login session.
+After `speko-cli login`, run the same commands with no API key or router
+URL. The cell gives each command a short-lived execution credential and its
+configured relay origin.
 `transcribe` takes PCM16 WAV; `synthesize` writes 16-bit mono PCM at 24 kHz
 (`--sample-rate` to change it).
 
@@ -211,10 +215,9 @@ local, and says so.
 so the two can never disagree about what is signed in. Revoking is what actually
 ends access — `speko-cli logout` only clears the local file.
 
-The CLI never creates API keys, and has no command for them at all — the
-API-key endpoints are not in the CLI's surface. A key is a long-lived
-organization credential destined for a production environment, so it is issued
-in the console by a person: <https://platform.speko.ai/agents/keys>.
+Create durable organization API keys in the console at
+<https://platform.speko.ai/agents/keys>. Device voice commands use a short-lived
+credential issued for each inference request.
 
 A CLI session also cannot read one. `speko-cli whoami` shows three scopes where
 a browser session holds six; `speko:credentials` is not among them, so the
@@ -226,8 +229,8 @@ terminal even though the same login works in both places.
 | Variable | Default |
 | --- | --- |
 | `SPEKO_API_URL` | none: required (the API host; login stores it) |
-| `SPEKO_ROUTER_URL` | none: required by the `voice` commands and the router check in `doctor` |
-| `SPEKO_API_KEY` | none: required by the `voice` commands (`sk_speko_…`) |
+| `SPEKO_ROUTER_URL` | none: used by direct API-key voice commands and the router check in `doctor` |
+| `SPEKO_API_KEY` | none: optional override for direct router use (`sk_speko_…`) |
 | `SPEKO_DASHBOARD_URL` | `https://platform.speko.ai` |
 | `XDG_CONFIG_HOME` | `~/.config` |
 

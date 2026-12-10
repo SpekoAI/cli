@@ -24,7 +24,8 @@ then `speko-cli login` again.
 ## `voice transcribe`, `voice synthesize`, `voice complete`
 
 These were generated operations on the API host. They now call the router,
-which accepts only API keys (`sk_speko_…`), not the CLI's login session.
+with either a signed-in device or an explicit API key. Device sign-in uses a
+short-lived credential from the cell and needs no router host setting.
 
 | 0.x | 1.0 |
 | --- | --- |
@@ -32,12 +33,14 @@ which accepts only API keys (`sk_speko_…`), not the CLI's login session.
 | `speko-cli voice synthesize --data … --output f` | `speko-cli voice synthesize --text "…" --output f.pcm [--voice v] [--sample-rate 24000]` (16-bit mono PCM, no WAV header) |
 | `speko-cli voice complete --data …` | `speko-cli voice complete --prompt "…" [--system "…"] [--max-output-tokens 512]` |
 
-All three need:
+For direct API-key mode, set both variables:
 
 ```bash
 export SPEKO_ROUTER_URL='https://router.example.com'   # your Speko router host
 export SPEKO_API_KEY=sk_speko_...
 ```
+
+For device mode, run `speko-cli login` and unset `SPEKO_API_KEY`. The target Cell must have a signed relay origin for CLI inference.
 
 `--model provider/model`, or `--model m --provider p`, pins the route; a bare
 `--model` without a provider is refused before the request. `--provider` alone

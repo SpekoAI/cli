@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { ApiError } from './api-client.js';
-import { EXIT, type ExitCode, routerUrl, UsageError } from './constants.js';
+import { ApiError, apiFetch } from './api-client.js';
+import { checkedHost, EXIT, type ExitCode, routerUrl, UsageError } from './constants.js';
 import { userAgent } from './credentials.js';
 import { parseFlags } from './run-command.js';
 import { CLI_VERSION } from './version.js';
@@ -10,12 +10,16 @@ import { CLI_VERSION } from './version.js';
  * `speko-cli voice transcribe|synthesize|complete` — speech and LLM calls on the
  * router.
  *
- * The router admits only API keys (`sk_speko_…`), not the session token
- * `speko-cli login` stores, so these read `SPEKO_API_KEY` and
- * `SPEKO_ROUTER_URL` from the environment. The request shapes are the router's
- * public ones: `POST /v1/stt/transcriptions` (multipart, `request` then
- * `audio`), `POST /v1/tts/speech` and `POST /v1/llm/responses`.
+ * Device login exchanges the cell bearer for a short-lived execution
+ * credential at the cell. Explicit SPEKO_API_KEY use still goes directly to
+ * the configured router.
  */
+
+const VOICE_OPERATIONS = {
+  '/v1/stt/transcriptions': 'cli_stt',
+  '/v1/tts/speech': 'cli_tts',
+  '/v1/llm/responses': 'cli_llm',
+} as const;
 
 const COMMANDS = new Set(['transcribe', 'synthesize', 'complete']);
 
@@ -74,19 +78,45 @@ async function routerError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, `${message}${code}`, body?.error?.hint);
 }
 
+async function deviceVoiceCredential(
+  operation: typeof VOICE_OPERATIONS[keyof typeof VOICE_OPERATIONS],
+  fetchImpl: typeof fetch,
+): Promise<{ origin: string; key: string; credentialId: string }> {
+  const response = await apiFetch<{ origin?: unknown; key?: unknown; credentialId?: unknown }>(
+    '/api-keys/cli-inference',
+    { method: 'POST', redirect: 'error', body: JSON.stringify({ operation }) },
+    fetchImpl,
+    true,
+  );
+  if (typeof response?.origin !== 'string' || typeof response.key !== 'string' ||
+      !/^sk_speko_[a-f0-9]{64}$/.test(response.key) || typeof response.credentialId !== 'string' ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(response.credentialId)) {
+    throw new ApiError(502, 'The cell returned an invalid CLI execution credential.');
+  }
+  const origin = checkedHost(response.origin, 'The cell relay origin');
+  if (!origin.startsWith('https://') || origin !== new URL(origin).origin || response.origin !== origin) {
+    throw new ApiError(502, 'The cell returned an invalid relay origin.');
+  }
+  return { origin, key: response.key, credentialId: response.credentialId };
+}
+
 async function post(
-  path: string,
+  path: keyof typeof VOICE_OPERATIONS,
   body: string | FormData,
   headers: Record<string, string>,
   fetchImpl: typeof fetch,
 ): Promise<Response> {
-  const response = await fetchImpl(`${routerUrl()}${path}`, {
+  const direct = Boolean(process.env['SPEKO_API_KEY']?.trim());
+  const target = direct
+    ? { origin: routerUrl(), key: apiKey(), credentialId: randomUUID() }
+    : await deviceVoiceCredential(VOICE_OPERATIONS[path], fetchImpl);
+  const response = await fetchImpl(`${target.origin}${path}`, {
     method: 'POST',
+    ...(!direct && { redirect: 'error' as const }),
     headers: {
-      Authorization: `Bearer ${apiKey()}`,
+      Authorization: `Bearer ${target.key}`,
       'User-Agent': userAgent(CLI_VERSION),
-      // One key per command run: a retried request is never billed twice.
-      'Idempotency-Key': randomUUID(),
+      'Idempotency-Key': target.credentialId,
       ...headers,
     },
     body,
@@ -217,8 +247,8 @@ export const VOICE_HELP: readonly string[] = [
   '                         [--provider p] [--model m]',
   '  One LLM response, printed as text.',
   '',
-  '  All three call the router: set SPEKO_ROUTER_URL, and SPEKO_API_KEY to an',
-  '  API key (sk_speko_…). The CLI login session is not accepted there.',
+  '  Sign in with speko-cli login. The cell supplies a short-lived router credential.',
+  '  For direct API-key use, set SPEKO_ROUTER_URL and SPEKO_API_KEY.',
   '  --model routes to that model (with --provider, or as provider/model);',
   '  --provider alone lets the router pick among that provider\'s models.',
   '  --json prints the router response (synthesize: the file summary).',

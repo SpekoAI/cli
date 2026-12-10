@@ -71,7 +71,7 @@ Usage
   speko-cli voice transcribe <file.wav>   Speech to text on the router
   speko-cli voice synthesize --text <t> --output <file>   Text to speech
   speko-cli voice complete --prompt <t>   One LLM response
-                              (voice commands need SPEKO_API_KEY and SPEKO_ROUTER_URL)
+                              (sign in on this device, or set SPEKO_API_KEY and SPEKO_ROUTER_URL)
   speko-cli eval run          Prove a prompt change did not break the agent
   speko-cli mcp               Point an MCP client at Speko (no API key needed)
                               (also: eval list, eval generate, eval trends)
@@ -536,7 +536,7 @@ async function login(out: Output, args: readonly string[]): Promise<ExitCode> {
   const blocking = flags['no-wait'] === undefined && Boolean(process.stdout.isTTY);
 
   const existing = readCredentials();
-  if (existing && !isExpired(existing)) {
+  if (existing?.apiUrl && !isExpired(existing)) {
     /**
      * A stored credential is not proof of a live session: revoking a device
      * from the console ends the session and leaves this file untouched.

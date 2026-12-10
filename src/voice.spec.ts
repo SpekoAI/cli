@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api-client.js';
 import { UsageError } from './constants.js';
+import { writeCredentials } from './credentials.js';
 import { complete, isRouterVoiceCommand, routing, synthesize, transcribe } from './voice.js';
 
 describe('routing', () => {
@@ -205,5 +206,60 @@ describe('review round 4', () => {
     const { voice } = await import('./voice.js');
     const out = { text: () => undefined, json: () => undefined } as never;
     await expect(voice(out, ['voice', 'complete', '--prompt', '  '])).rejects.toThrow(UsageError);
+  });
+});
+
+describe('signed-in voice', () => {
+  beforeEach(() => {
+    vi.stubEnv('XDG_CONFIG_HOME', mkdtempSync(join(tmpdir(), 'speko-voice-device-')));
+    vi.stubEnv('SPEKO_API_KEY', '');
+    vi.stubEnv('SPEKO_ROUTER_URL', 'https://unrelated.test');
+    writeCredentials({
+      accessToken: 'device-session',
+      apiUrl: 'https://cell.test',
+      clientId: 'speko-cli',
+      scope: 'speko:execute',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+  });
+
+  const credential = {
+    origin: 'https://signed-relay.test',
+    key: 'sk_speko_' + 'a'.repeat(64),
+    credentialId: 'bef0cc3b-957a-48a8-a36f-04419b85dbc1',
+  };
+
+  it('sends the device bearer only to the cell and uses its loaned relay credential', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(credential))
+      .mockResolvedValueOnce(Response.json({ output: [] }));
+    await complete({ prompt: 'Hello' }, fetchImpl);
+    expect(fetchImpl).toHaveBeenNthCalledWith(1, 'https://cell.test/v1/api-keys/cli-inference', expect.objectContaining({
+      body: JSON.stringify({ operation: 'cli_llm' }),
+      redirect: 'error',
+      headers: expect.objectContaining({ Authorization: 'Bearer device-session' }),
+    }));
+    expect(fetchImpl).toHaveBeenNthCalledWith(2, 'https://signed-relay.test/v1/llm/responses', expect.objectContaining({
+      redirect: 'error',
+      headers: expect.objectContaining({
+        Authorization: `Bearer ${credential.key}`,
+        'Idempotency-Key': credential.credentialId,
+      }),
+    }));
+  });
+
+  it('refuses an invalid relay origin before sending the bearer', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ...credential, origin: 'https://signed-relay.test/path' }));
+    await expect(complete({ prompt: 'Hello' }, fetchImpl)).rejects.toThrow(/relay origin/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses to exchange a device token without its issuing host', async () => {
+    vi.stubEnv('SPEKO_API_URL', 'https://unrelated.test');
+    writeCredentials({ accessToken: 'device-session', apiUrl: '', clientId: 'speko-cli', scope: 'speko:execute', expiresAt: '' });
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(complete({ prompt: 'Hello' }, fetchImpl)).rejects.toThrow(/sign/i);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

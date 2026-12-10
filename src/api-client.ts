@@ -101,9 +101,10 @@ export async function apiRequest(
   path: string,
   options: RequestInit = {},
   fetchImpl: typeof fetch = fetch,
+  requireStoredHost = false,
 ): Promise<Response> {
   const credentials = readCredentials();
-  if (!credentials) throw new NotSignedInError();
+  if (!credentials || (requireStoredHost && !credentials.apiUrl)) throw new NotSignedInError();
 
   const base = credentials.apiUrl ? checkedHost(credentials.apiUrl, 'The stored API host') : apiUrl();
   const response = await fetchImpl(`${base}/v1${path}`, {
@@ -157,8 +158,9 @@ export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
   fetchImpl: typeof fetch = fetch,
+  requireStoredHost = false,
 ): Promise<T> {
-  const response = await apiRequest(path, options, fetchImpl);
+  const response = await apiRequest(path, options, fetchImpl, requireStoredHost);
   const text = await response.text();
   if (text.length === 0) return null as T;
   if (!isJsonResponse(response)) {

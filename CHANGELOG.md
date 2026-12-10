@@ -6,9 +6,8 @@ For the new Speko platform. Published under the npm dist-tag `next` until the
 platform swap. See [MIGRATION.md](https://github.com/SpekoAI/cli/blob/next/MIGRATION.md).
 
 - `SPEKO_API_URL` is required: there is no default host. Login stores it.
-- New `speko-cli voice transcribe|synthesize|complete` call the router
-  (`SPEKO_ROUTER_URL`) with an API key from `SPEKO_API_KEY`. The generated
-  `voice transcribe`, `voice synthesize` and `voice complete` operations are gone.
+- `speko-cli voice transcribe|synthesize|complete` call the router after device
+  sign-in or with an explicit `SPEKO_API_KEY` and `SPEKO_ROUTER_URL`.
 - `call` prints the call id next to the session id, reads the transcript from
   `/v1/sessions/{id}/transcript` and the report from `/v1/calls/{id}/report`,
   and exits 1 when nobody answered.
