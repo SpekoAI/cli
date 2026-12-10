@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-import { ApiError, NotSignedInError } from './api-client.js';
+import { ApiError, apiFetch, NotSignedInError } from './api-client.js';
 import { formatDeviceRows, listDevices, revokeAllDevices, revokeDevice } from './auth-commands.js';
+import { fetchBench, formatBench, formatSessionBench, type SessionStack } from './bench.js';
 import { builtinHelpFor, isHelpFlag, wantsHelp } from './builtin-help.js';
 import {
   buildCallBody,
@@ -64,6 +65,7 @@ Usage
                               (--agent <id> or --intent <json>; --no-wait to return at once)
   speko-cli logs <id>         Call events (--follow to stream)
   speko-cli explain <CODE>    What an error code means, and whether to retry it
+  speko-cli bench [stage]     Measured provider scores
   speko-cli doctor            Why calls are failing: sign-in, credit, router access
   speko-cli top-up            A payment link that adds credit (you pick the amount)
   speko-cli voice transcribe <file.wav>   Speech to text on the router
@@ -83,7 +85,7 @@ Options
   --json                  Machine-readable output. The generated API commands
                           above already emit JSON, so it changes nothing there;
                           it is the flag that turns login, whoami, auth, init,
-                          logs, explain, doctor and top-up from tables into JSON.
+                          logs, explain, bench, doctor and top-up from tables into JSON.
   -h, --help              Show this help
   -v, --version           Show the CLI version
 
@@ -463,6 +465,46 @@ async function topUp(out: Output): Promise<ExitCode> {
   return EXIT.ok;
 }
 
+async function bench(out: Output, args: readonly string[]): Promise<ExitCode> {
+  const { flags, positionals } = parseFlags(args.slice(1));
+  const stage = positionals[0];
+
+  // `bench session <id>` needs a credential (the session is workspace-scoped)
+  // while the boards do not, so it is handled before the unauthenticated path
+  // rather than being gated behind a flag on it.
+  if (stage === 'session') {
+    const sessionId = positionals[1];
+    if (!sessionId) {
+      console.error('Which session? `speko-cli bench session <session_id>`.');
+      return EXIT.usage;
+    }
+    const session = await apiFetch<SessionStack>(`/sessions/${encodeURIComponent(sessionId)}`);
+    // Compare all stages for the same language in one public scores read.
+    const scores = await fetchBench({
+      limit: '1000',
+      ...(session.language && session.language !== 'unknown' ? { language: session.language } : {}),
+    });
+    out.text('');
+    for (const line of formatSessionBench(session, scores.scores)) out.text(line);
+    out.text('');
+    out.json({ session, scores: scores.scores });
+    return EXIT.ok;
+  }
+
+  const response = await fetchBench({
+    ...(stage ? { stage } : {}),
+    ...(flags['language'] ? { language: flags['language'] } : {}),
+    ...(flags['provider'] ? { provider: flags['provider'] } : {}),
+    ...(flags['limit'] ? { limit: flags['limit'] } : {}),
+  });
+
+  out.text('');
+  for (const line of formatBench(response, stage)) out.text(line);
+  out.text('');
+  out.json(response);
+  return EXIT.ok;
+}
+
 async function doctor(out: Output): Promise<ExitCode> {
   const findings = await runChecks();
   const checks = buildChecks(findings);
@@ -804,6 +846,8 @@ export async function run(argv: readonly string[]): Promise<ExitCode> {
       return await logs(out, args);
     case 'explain':
       return await explain(out, args);
+    case 'bench':
+      return await bench(out, args);
     case 'doctor':
       return await doctor(out);
     case 'eval':

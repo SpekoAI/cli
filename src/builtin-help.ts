@@ -182,6 +182,14 @@ export const BUILTIN_HELP: Readonly<Record<string, BuiltinHelp>> = {
       '  --json   The link, its purpose and expiry as JSON.',
     ],
   },
+  bench: {
+    usage: 'speko-cli bench [stage] [--language xx] [--provider name] [--limit 200]',
+    lines: [
+      'Read published benchmark scores from the cell. Optional stages: stt, llm, tts, s2s.',
+      'Use --json for structured results.',
+      'Use speko-cli bench session <id> to compare a signed-in workspace session’s metered models.',
+    ],
+  },
   doctor: {
     usage: 'speko-cli doctor',
     lines: [
@@ -191,6 +199,7 @@ export const BUILTIN_HELP: Readonly<Record<string, BuiltinHelp>> = {
       '  Credit      GET /v1/credits/balance.',
       '  Router      GET /v1/models on SPEKO_ROUTER_URL with SPEKO_API_KEY;',
       '              skipped when either is unset.',
+      '  Diagnostics GET /v1/diagnostics for provider availability, constraints and last failure.',
       '',
       '  Exits non-zero only when something found will actually stop a call from',
       '  working, so it is usable as a precondition in a script.',

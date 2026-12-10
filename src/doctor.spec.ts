@@ -120,3 +120,22 @@ describe('doctor 403', () => {
     expect(doctorExitCode(billing, buildChecks(billing))).toBe(0);
   });
 });
+
+it('reports provider coverage, constraints and the most recent failure from the cell', async () => {
+  vi.stubEnv('SPEKO_API_KEY', '');
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === '/organization') return { id: 'org_1', name: 'Acme' };
+    if (path === '/credits/balance') return { balanceUsd: 3, currency: 'USD' };
+    if (path === '/diagnostics') return {
+      providers: { usable: [{ provider: 'openai' }], unusable: [{ provider: 'cartesia', reason: 'Missing key' }] },
+      constraints: [{ provider: 'openai', applies_to: 'tts', constraint: 'Use a supported voice' }],
+      last_failure: { session_id: 'failed_1', status: 'failed', ended_at: '2026-12-10T12:00:00Z' },
+    };
+    throw new Error('Unexpected endpoint');
+  });
+  const findings = await runChecks();
+  expect(find(findings, 'Usable providers')?.detail).toBe('openai');
+  expect(find(findings, 'Unavailable providers')?.detail).toBe('cartesia');
+  expect(find(findings, 'openai')?.detail).toContain('Use a supported voice');
+  expect(find(findings, 'Last failure')?.detail).toContain('failed_1');
+});

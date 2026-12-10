@@ -7,7 +7,7 @@ import { CLI_VERSION } from './version.js';
  * `speko-cli doctor` — the answer to "why did that fail", assembled before anyone
  * has to ask.
  *
- * Three facts a caller can act on, each read from a route that exists on the
+ * Facts a caller can act on, each read from a route that exists on the
  * platform: whether this device is signed in (`GET /v1/organization`), whether
  * the workspace has credit (`GET /v1/credits/balance`), and whether the API key
  * the voice commands use is admitted by the router (`GET /v1/models`). Each
@@ -37,7 +37,17 @@ export type Reading<T> =
       readonly kind?: FailureKind;
     };
 
+interface Diagnostics {
+  readonly providers: {
+    readonly usable: readonly { provider: string }[];
+    readonly unusable: readonly { provider: string; reason: string }[];
+  };
+  readonly constraints: readonly { provider: string; applies_to: string; constraint: string }[];
+  readonly last_failure: { session_id: string; status: string; ended_at: string | null } | null;
+}
+
 export interface Findings {
+  readonly diagnostics?: Reading<Diagnostics>;
   readonly organization: Reading<Organization>;
   readonly balance: Reading<Balance>;
   /** `null` when SPEKO_ROUTER_URL or SPEKO_API_KEY is not set, so nothing was asked. */
@@ -84,14 +94,22 @@ async function readRouter(fetchImpl: typeof fetch): Promise<Reading<{ models: nu
 }
 
 export async function runChecks(fetchImpl: typeof fetch = fetch): Promise<Findings> {
-  const [organization, balance, router] = await Promise.all([
+  const [organization, balance, router, diagnostics] = await Promise.all([
     // A 403 on the organization is a sign-in that lost the workspace: exit 3,
     // as every other command does. A 403 on the balance stays informational.
     read(fetchOrganization, [401, 403]),
     read(() => apiFetch<Balance>('/credits/balance')),
     readRouter(fetchImpl),
+    read(async () => {
+      const result = await apiFetch<Diagnostics | null>('/diagnostics');
+      if (!result?.providers || !Array.isArray(result.providers.usable) ||
+          !Array.isArray(result.providers.unusable) || !Array.isArray(result.constraints)) {
+        throw new Error('The cell returned no provider diagnostics.');
+      }
+      return result;
+    }),
   ]);
-  return { organization, balance, router };
+  return { organization, balance, router, diagnostics };
 }
 
 export type CheckState = 'ok' | 'warn' | 'info';
@@ -154,6 +172,23 @@ export function buildChecks(findings: Findings): Check[] {
     });
   } else {
     checks.push({ state: 'warn', label: 'Router', detail: router.message });
+  }
+
+  const diagnostics = findings.diagnostics;
+  if (diagnostics?.ok) {
+    const { providers, constraints, last_failure } = diagnostics.value;
+    const usable = providers.usable.map(({ provider }) => provider).join(', ');
+    const unavailable = providers.unusable.map(({ provider }) => provider).join(', ');
+    checks.push({ state: usable ? 'ok' : 'info', label: 'Usable providers', detail: usable || 'None reported.' });
+    if (unavailable) checks.push({ state: 'info', label: 'Unavailable providers', detail: unavailable });
+    for (const item of constraints) {
+      checks.push({ state: 'info', label: item.provider, detail: `${item.applies_to} — ${item.constraint}` });
+    }
+    if (last_failure) {
+      checks.push({ state: 'info', label: 'Last failure', detail: [last_failure.session_id, last_failure.ended_at].filter(Boolean).join(' ') });
+    }
+  } else if (diagnostics) {
+    checks.push({ state: 'info', label: 'Diagnostics', detail: diagnostics.message });
   }
 
   return checks;
