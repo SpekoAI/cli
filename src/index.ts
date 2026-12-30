@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 
 import { closeMany, collectIds, formatOutcome, summarize } from './admin.js';
+import {
+  type BlocklistChange,
+  changeBlocklist,
+  collectDomains,
+  countDomainOutcomes,
+  formatDomainOutcome,
+} from './admin-domains.js';
 import { ApiError, apiFetch, NotSignedInError } from './api-client.js';
 import { formatDeviceRows, listDevices, revokeAllDevices, revokeDevice } from './auth-commands.js';
 import { fetchBench, formatBench, formatSessionBench, type SessionStack } from './bench.js';
@@ -75,6 +82,7 @@ Usage
   speko-cli mcp               Point an MCP client at Speko (no API key needed)
                               (also: eval list, eval generate, eval trends)
   speko-cli admin close-orgs  Speko staff only: dry-run, then close workspaces
+                              (also: admin block-domains, admin unblock-domains)
 
 API commands (generated from the OpenAPI document)
   speko-cli <group> <command> [args] [--options]
@@ -491,6 +499,10 @@ async function topUp(out: Output): Promise<ExitCode> {
 
 async function admin(out: Output, args: readonly string[]): Promise<ExitCode> {
   const { flags, positionals } = parseFlags(args.slice(1));
+  if (positionals[0] === 'block-domains') return changeDomains(out, 'block', flags, positionals);
+  if (positionals[0] === 'unblock-domains') {
+    return changeDomains(out, 'unblock', flags, positionals);
+  }
   if (positionals[0] !== 'close-orgs') {
     throw new UsageError(`Usage: ${builtinHelpFor('admin')?.[0] ?? 'speko-cli admin close-orgs'}`);
   }
@@ -524,6 +536,45 @@ async function admin(out: Output, args: readonly string[]): Promise<ExitCode> {
     `closed ${counts.closed} · would close ${counts.would_close} · already closed ${counts.already_closed} · skipped ${counts.skipped} · errors ${counts.error}`,
   );
   out.json({ apply, counts, outcomes });
+  return counts.error > 0 ? EXIT.runtime : EXIT.ok;
+}
+
+async function changeDomains(
+  out: Output,
+  action: BlocklistChange['action'],
+  flags: Record<string, string>,
+  positionals: readonly string[],
+): Promise<ExitCode> {
+  // As in close-orgs: `--apply <domain>` must not swallow the domain.
+  const apply = flags['apply'] !== undefined;
+  const extra = apply && flags['apply'] !== 'true' ? [flags['apply'] as string] : [];
+  const domains = collectDomains([...positionals.slice(1), ...extra], flags['file']);
+  if (domains.length === 0) {
+    throw new UsageError('No domains. Pass them as arguments or with --file.');
+  }
+  const reason = flags['reason'] === 'true' ? undefined : flags['reason']?.trim();
+  if (action === 'block' && apply && !reason) {
+    throw new UsageError('--apply needs --reason "<why>". It is saved with each block.');
+  }
+  out.text(
+    apply
+      ? `${action === 'block' ? 'Blocking' : 'Unblocking'} ${domains.length} domain(s)…`
+      : `Dry run for ${domains.length} domain(s). Nothing changes without --apply.${
+          action === 'block'
+            ? ' The server can still refuse an entry, such as an email provider.'
+            : ''
+        }`,
+  );
+  const outcomes = await changeBlocklist(
+    { action, domains, apply, ...(reason && { reason }) },
+    { onResult: (o) => out.text(formatDomainOutcome(action, o)) },
+  );
+  const counts = countDomainOutcomes(outcomes);
+  out.text('');
+  out.text(
+    `${action}ed ${counts.done} · would ${action} ${counts.would_do} · no change ${counts.no_change} · refused ${counts.refused} · errors ${counts.error}`,
+  );
+  out.json({ action, apply, counts, outcomes });
   return counts.error > 0 ? EXIT.runtime : EXIT.ok;
 }
 

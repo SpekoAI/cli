@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./credentials.js', () => ({
@@ -5,7 +8,7 @@ vi.mock('./credentials.js', () => ({
   userAgent: () => 'speko-cli/test',
 }));
 
-const { closeMany, closeOne, unsafeReasons } = await import('./admin.js');
+const { closeMany, closeOne, collectIds, unsafeReasons } = await import('./admin.js');
 const { ApiError } = await import('./api-client.js');
 
 type Plan = Parameters<typeof unsafeReasons>[0];
@@ -134,5 +137,13 @@ describe('closeMany', () => {
     const { fetchImpl } = server(Object.fromEntries(ids.map((id) => [id, cleanPlan(id)])));
     const out = await closeMany(ids, false, { concurrency: 3, fetchImpl });
     expect(out.map((o) => o.id)).toEqual(ids);
+  });
+});
+
+describe('collectIds', () => {
+  it('allows a comment right after an id', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'cli-')), 'ids.txt');
+    writeFileSync(file, '# farm\nabcdef12# note\nabcdef34 # note\n');
+    expect(collectIds(['abcdef12'], file)).toEqual(['abcdef12', 'abcdef34']);
   });
 });

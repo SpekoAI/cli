@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.7
+
+- `speko-cli admin block-domains <domain...> [--file domains.txt] --reason "<why>" [--apply]`
+  and `speko-cli admin unblock-domains <domain...> [--apply]` are for Speko staff
+  only. They change which email domains can sign up. Without `--apply` they read
+  the list and print what would change. Email providers and shared zones such as
+  `my.id` are refused. The server refuses anyone who is not staff.
+
 ## 0.1.6
 
 - `speko-cli admin close-orgs <org_id...> [--file ids.txt] [--apply]` is for

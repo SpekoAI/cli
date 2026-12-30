@@ -68,15 +68,24 @@ export function unsafeReasons(plan: OrganizationClosurePlan): string[] {
 
 const ORG_ID = /^[A-Za-z0-9-]{8,64}$/;
 
-/** Ids from positionals and/or a file (one per line, `#` comments allowed), deduped. */
-export function collectIds(positionals: readonly string[], file?: string): string[] {
+/** Entries from positionals and/or a file: one per line, `#` comments allowed. */
+export function readEntries(
+  positionals: readonly string[],
+  file?: string,
+  comment = /#.*/,
+): string[] {
   const fromFile = file
     ? readFileSync(file, 'utf8')
         .split('\n')
-        .map((line) => line.replace(/#.*/, '').trim())
+        .map((line) => line.replace(comment, '').trim())
         .filter(Boolean)
     : [];
-  const ids = [...new Set([...positionals, ...fromFile])];
+  return [...positionals, ...fromFile];
+}
+
+/** Organization ids from positionals and/or a file, deduped. */
+export function collectIds(positionals: readonly string[], file?: string): string[] {
+  const ids = [...new Set(readEntries(positionals, file))];
   const bad = ids.filter((id) => !ORG_ID.test(id));
   if (bad.length > 0) throw new UsageError(`Not an organization id: ${bad.slice(0, 3).join(', ')}`);
   return ids;
@@ -123,7 +132,27 @@ export async function closeOne(
   }
 }
 
-/** Runs ids with a small fixed concurrency; results keep input order. */
+/** Runs `fn` on each item with a small fixed concurrency; results keep input order. */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await fn(items[index] as T);
+    }
+  };
+  const lanes = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(Array.from({ length: lanes }, worker));
+  return results;
+}
+
+/** Plans, and with `apply` closes, every workspace. */
 export async function closeMany(
   ids: readonly string[],
   apply: boolean,
@@ -133,20 +162,11 @@ export async function closeMany(
     onResult?: (o: CloseOutcome) => void;
   } = {},
 ): Promise<CloseOutcome[]> {
-  const results: CloseOutcome[] = new Array(ids.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < ids.length) {
-      const index = next;
-      next += 1;
-      const outcome = await closeOne(ids[index] as string, apply, options.fetchImpl);
-      results[index] = outcome;
-      options.onResult?.(outcome);
-    }
-  };
-  const lanes = Math.max(1, Math.min(options.concurrency ?? 4, ids.length));
-  await Promise.all(Array.from({ length: lanes }, worker));
-  return results;
+  return mapWithConcurrency(ids, options.concurrency ?? 4, async (id) => {
+    const outcome = await closeOne(id, apply, options.fetchImpl);
+    options.onResult?.(outcome);
+    return outcome;
+  });
 }
 
 export function formatOutcome(o: CloseOutcome): string {
